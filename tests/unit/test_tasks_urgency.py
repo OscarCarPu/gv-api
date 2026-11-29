@@ -212,12 +212,12 @@ async def test_recurring_tasks_take_no_part() -> None:
     assert second.start_by == day(1)
 
 
-async def test_time_spent_and_planned_hours_reduce_what_is_left() -> None:
+async def test_time_spent_reduces_what_is_left_but_planned_hours_do_not() -> None:
     rows = [row(1, 5, "4", time_spent=3600)]
     (got,) = await service(
         rows, days(5, "8"), plan=Plan({1: Decimal("0.5")})
     ).get_tasks_by_due_date(None)
-    assert got.remaining_hours == Decimal("2.5")
+    assert got.remaining_hours == Decimal("3")
 
 
 async def test_hours_are_rounded_to_16_places() -> None:

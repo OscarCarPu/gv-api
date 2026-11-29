@@ -49,7 +49,7 @@ Todos toggle `is_done`. Time entries are open until `finished_at` is set; only f
 
 **Estimate and urgency (Due Soon)**
 - Only `standard` tasks with `estimate_hours` get urgency. Recurring tasks are done on their due day, not started ahead, so they get none.
-- `remaining_hours = max(estimate_hours − time_spent − planned_hours, 0)`, where `planned_hours` are the task's plan blocks not yet past ([plan](plan.md)).
+- `remaining_hours = max(estimate_hours − time_spent, 0)`. Scheduling `start_by` subtracts the task's plan blocks not yet past ([plan](plan.md)) as well, since those hours are already busy in capacity.
 - Due dates (own or the project's) are stored as midnight UTC and re-anchored to the server timezone before comparing with today.
 - Free hours per day come from capacity (`GET /capacity/free-busy`) in one batched call. Day `n` from today is capped at capacity − 0.5h·n, never below 6h, to absorb unplanned work.
 - Each task's **effective priority** is its own, raised to the highest priority of anything it transitively blocks. It drives scheduling and the `min_priority` filter, which runs after urgency.

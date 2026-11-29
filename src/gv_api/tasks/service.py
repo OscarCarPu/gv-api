@@ -353,6 +353,9 @@ class TasksService:
                 row.work_order = order
         for i, row in enumerate(scheduled):
             rows[i] = row
+        for i in dated.values():
+            if rows[i].remaining_hours is not None:
+                rows[i].remaining_hours = urgency.remaining_hours(rows[i], Decimal(0))
         slack = max(left_free.get(today, Decimal(0)), Decimal(0)) - overflow
         return int((slack * 60).quantize(Decimal(1), ROUND_HALF_UP))
 

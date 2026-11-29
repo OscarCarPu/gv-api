@@ -151,4 +151,6 @@ async def test_urgency_uses_capacity_and_plan() -> None:
     assert "sum_busy_hours_by_date" in plan_repo.names()
     assert ("sum_planned_hours_by_task", [1], MIDNIGHT) in plan_repo.calls
     # 5 h estimated, 1 h already planned; today has 14 - 10 = 4 h free.
-    assert (got.remaining_hours, got.start_by, got.urgent) == (Decimal(4), TODAY, True)
+    assert (got.remaining_hours, got.start_by, got.urgent) == (Decimal(5), TODAY, True)
+    # Scheduling still nets the planned hour: 4 h fit today's 4 h exactly.
+    assert (await tasks.get_due_soon_slack()).slack_minutes == 0
