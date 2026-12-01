@@ -59,14 +59,12 @@ _COMMITMENTS = (
     .order_by(rc.c.id)
 )
 
-# Busy hours per local day, splitting multi-day blocks. Blocks with a task or an event count;
-# label-only blocks do not. `last` is inclusive.
+# Busy hours per local day, splitting multi-day blocks. Every block counts. `last` is inclusive.
 _BUSY_HOURS = text("""
 WITH tz_blocks AS (
     SELECT started_at AT TIME ZONE CAST(:tz AS text) AS local_start,
            ended_at AT TIME ZONE CAST(:tz AS text) AS local_end
     FROM plan_blocks
-    WHERE task_id IS NOT NULL OR event_ref IS NOT NULL
 ),
 days AS (
     SELECT generate_series(CAST(:first AS date), CAST(:last AS date), interval '1 day') AS day

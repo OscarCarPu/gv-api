@@ -81,7 +81,7 @@ async def test_create_get_and_joined_task_fields(
         await repo.get(id + 1)
 
 
-async def test_sum_busy_hours_counts_task_or_event_blocks_only(
+async def test_sum_busy_hours_counts_every_block(
     repo: PlanRepository, tasks_repo: TasksRepository
 ) -> None:
     task_id = await new_task(tasks_repo, "Refactor")
@@ -90,7 +90,7 @@ async def test_sum_busy_hours_counts_task_or_event_blocks_only(
     await add(repo, at(day, 14), at(day, 15), event_ref="42")
     await add(repo, at(day, 18), at(day, 18.5), "Free time")
     busy = await repo.sum_busy_hours_by_date(day, day, MADRID.key)
-    assert busy == {day: Decimal("2.5")}
+    assert busy == {day: Decimal(3)}
 
 
 async def test_sum_busy_hours_splits_multi_day_blocks(

@@ -25,7 +25,7 @@ The user's day plan: time-boxed blocks. A block is **linked** (points at a task)
 - Events themselves never count toward capacity; only blocks do.
 
 **Capacity**
-- `GET /capacity/free-busy` is a daily capacity constant minus busy hours. A block is busy if it has a `task_id` or an `event_ref`; label-only blocks never count.
+- `GET /capacity/free-busy` is a daily capacity constant minus busy hours. Every block is busy, whatever its kind (task, event-linked or label-only).
 - Feeds task urgency; see [tasks](tasks.md#estimate-and-urgency-due-soon).
 
 **Recurring commitments**

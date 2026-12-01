@@ -13,7 +13,7 @@ genuinely needs to start today from one that has weeks of slack. **Auth:** full-
 - **Not editable from the app.** It is the `DAILY_CAPACITY_HOURS` environment variable
   (default `14`), read once at startup. Changing it means changing the deployment's env, not
   calling an endpoint — there is deliberately no `PUT` for it.
-- "Busy" hours per day come from `plan_blocks` with a `task_id` and/or an `event_ref` set (see
+- "Busy" hours per day come from every `plan_blocks` row, whatever its kind (see
   [business_logic/plan.md](../business_logic/plan.md)) — calendar events themselves are never
   read directly; only a block someone actually committed to counts.
 - `free_hours = max(capacity_hours - busy_hours, 0)`, computed independently per day.
