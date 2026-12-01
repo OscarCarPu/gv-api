@@ -6,6 +6,7 @@ from zoneinfo import ZoneInfo
 from gv_api.core.dates import Clock, utcnow
 from gv_api.plan.errors import (
     DaysOfWeekRequiredError,
+    EventAlreadyLinkedError,
     InvalidTimeRangeError,
     LabelRequiredError,
     LabelTooLongError,
@@ -39,7 +40,9 @@ class Repository(Protocol):
     async def create(self, block: NewBlock) -> PlanBlockResponse: ...
     async def create_generated(self, block: NewBlock) -> None: ...
     async def update(self, id: int, values: dict[str, Any]) -> PlanBlockResponse: ...
-    async def update_times(self, id: int, start: datetime, end: datetime) -> None: ...
+    async def update_times(
+        self, id: int, start: datetime, end: datetime, plan_date: date
+    ) -> None: ...
     async def clear_event_ref(self, id: int) -> None: ...
     async def delete(self, id: int) -> None: ...
     async def delete_ending_after(self, t: datetime) -> None: ...
@@ -172,6 +175,8 @@ class PlanService:
         if start is None or end is None or end <= start:
             raise InvalidTimeRangeError
         label = await self._resolve_label(req.task_id, req.label)
+        if req.event_ref is not None:
+            await self._check_event_free(req.event_ref, None)
         if await self._repo.has_overlap(start, end, None):
             raise OverlapError
         return await self._repo.create(
@@ -185,6 +190,15 @@ class PlanService:
                 event_ref=req.event_ref,
             )
         )
+
+    async def _check_event_free(self, event_ref: str, block_id: int | None) -> None:
+        """At most one block per event: linking one that another block holds is refused."""
+        try:
+            holder = await self._repo.get_by_event_ref(event_ref)
+        except NotFoundError:
+            return
+        if holder.id != block_id:
+            raise EventAlreadyLinkedError
 
     async def _resolve_label(self, task_id: int | None, label: str | None) -> str:
         """The caller's label, else the linked task's name."""
@@ -211,6 +225,11 @@ class PlanService:
         values: dict[str, Any] = {}
         if req.label is not None:
             values["label"] = check_label(req.label)
+        if req.clear_event_ref:
+            values["event_ref"] = None
+        elif req.event_ref is not None:
+            await self._check_event_free(req.event_ref, id)
+            values["event_ref"] = req.event_ref
 
         if times is not None:
             if await self._repo.has_overlap(*times, id):
@@ -255,7 +274,7 @@ class PlanService:
             block = await self._repo.get_by_event_ref(event_ref)
         except NotFoundError:
             return
-        await self._repo.update_times(block.id, start, end)
+        await self._repo.update_times(block.id, start, end, start.astimezone(self._loc).date())
 
     async def detach_event(self, event_ref: str) -> None:
         """Unlink the block from an event that changed identity or was deleted; the block

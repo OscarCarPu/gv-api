@@ -29,5 +29,9 @@ class OverlapError(PlanError):
     message = "plan block overlaps with an existing one"
 
 
+class EventAlreadyLinkedError(PlanError):
+    message = "event is already linked to another plan block"
+
+
 class DaysOfWeekRequiredError(PlanError):
     message = "days_of_week must not be empty"

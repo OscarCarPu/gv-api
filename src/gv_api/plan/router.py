@@ -11,6 +11,7 @@ from gv_api.core.encoding import respond
 from gv_api.core.http import error, internal_error, parse_body, parse_id, query
 from gv_api.plan.errors import (
     DaysOfWeekRequiredError,
+    EventAlreadyLinkedError,
     InvalidTimeRangeError,
     LabelRequiredError,
     LabelTooLongError,
@@ -29,7 +30,13 @@ from gv_api.plan.service import PlanService
 router = full_router()
 Svc = Annotated[PlanService, Depends(service(PlanService))]
 
-_BLOCK_ERRORS = (InvalidTimeRangeError, LabelRequiredError, LabelTooLongError, OverlapError)
+_BLOCK_ERRORS = (
+    InvalidTimeRangeError,
+    LabelRequiredError,
+    LabelTooLongError,
+    OverlapError,
+    EventAlreadyLinkedError,
+)
 _COMMITMENT_ERRORS = (LabelRequiredError, LabelTooLongError, DaysOfWeekRequiredError)
 
 

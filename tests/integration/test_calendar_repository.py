@@ -71,7 +71,7 @@ async def test_moving_or_deleting_an_event_updates_the_linked_block(db: AsyncEng
     assert (moved.started_at, moved.ended_at, moved.plan_date) == (
         later,
         later + HOUR,
-        date(2026, 8, 21),
+        date(2026, 8, 22),  # 01:00 local in Madrid
     )
 
     await calendar.delete_event(ev.id)

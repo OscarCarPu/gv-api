@@ -20,6 +20,7 @@ class PlanBlockResponse(ApiModel):
     label: str
     note: str | None = None
     event_ref: str | None = None
+    event_name: str | None = None
     commitment_id: int | None = None
     task_type: str | None = None
     task_recurrence: int | None = None
@@ -90,6 +91,8 @@ class UpdatePlanBlockRequest(Body):
     label: str | None = None
     note: str | None = None
     clear_note: bool = False
+    event_ref: str | None = None
+    clear_event_ref: bool = False
 
 
 class CreateCommitmentRequest(Body):

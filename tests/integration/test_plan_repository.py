@@ -9,6 +9,7 @@ import pytest
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncEngine
 
+from gv_api.calendar.repository import CalendarRepository
 from gv_api.plan import PlanRepository, PlanService
 from gv_api.plan.errors import NotFoundError, TaskNotFoundError
 from gv_api.plan.schemas import (
@@ -142,12 +143,23 @@ async def test_event_ref_is_unique(repo: PlanRepository) -> None:
         await repo.get_by_event_ref("99")
 
 
+async def test_blocks_carry_their_event_name(repo: PlanRepository, db: AsyncEngine) -> None:
+    day = date(2026, 9, 1)
+    event = await CalendarRepository(db).create("Fonsagrada", at(day, 9), at(day, 10))
+    linked = await add(repo, at(day, 9), at(day, 10), event_ref=str(event.id))
+    loose = await add(repo, at(day, 11), at(day, 12))
+    assert (await repo.get(linked)).event_name == "Fonsagrada"
+    assert (await repo.get(loose)).event_name is None
+    updated = await repo.update(loose, {"event_ref": str(event.id + 1000)})
+    assert updated.event_name is None
+
+
 async def test_update_times_and_delete_ending_after(repo: PlanRepository) -> None:
     day = date(2026, 9, 1)
     a = await add(repo, at(day, 9), at(day, 10))
     b = await add(repo, at(day, 11), at(day, 12))
     moved = at(day + timedelta(days=1), 1)
-    await repo.update_times(a, moved, moved + timedelta(hours=1))
+    await repo.update_times(a, moved, moved + timedelta(hours=1), day + timedelta(days=1))
     block = await repo.get(a)
     assert (block.plan_date, block.started_at) == (day + timedelta(days=1), moved)
     await repo.delete_ending_after(at(day, 12))

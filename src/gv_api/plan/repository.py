@@ -3,10 +3,11 @@ from datetime import date, datetime, time
 from decimal import Decimal
 from typing import Any
 
-from sqlalchemy import Select, delete, exists, func, select, text, union, update
+from sqlalchemy import Select, Text, delete, exists, func, select, text, union, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
 
+from gv_api.calendar.tables import calendar_events
 from gv_api.plan.errors import NotFoundError, TaskNotFoundError
 from gv_api.plan.schemas import NewBlock, PlanBlockResponse, RecurringCommitmentResponse
 from gv_api.plan.tables import plan_blocks, recurring_commitment_skips, recurring_commitments
@@ -30,7 +31,8 @@ _BLOCK_COLUMNS = (
 
 def _with_task(source: Any) -> Select[*tuple[Any, ...]]:
     """The block columns of `source` (the table, or an INSERT/UPDATE ... RETURNING) with its
-    task's fields."""
+    task's fields and its linked event's name."""
+    ev = calendar_events
     return select(
         *(source.c[name] for name in _BLOCK_COLUMNS),
         tasks.c.name.label("task_name"),
@@ -38,7 +40,12 @@ def _with_task(source: Any) -> Select[*tuple[Any, ...]]:
         tasks.c.recurrence.label("task_recurrence"),
         tasks.c.started_at.label("task_started_at"),
         tasks.c.finished_at.label("task_finished_at"),
-    ).select_from(source.outerjoin(tasks, tasks.c.id == source.c.task_id))
+        ev.c.name.label("event_name"),
+    ).select_from(
+        source.outerjoin(tasks, tasks.c.id == source.c.task_id).outerjoin(
+            ev, func.cast(ev.c.id, Text) == source.c.event_ref
+        )
+    )
 
 
 _BLOCKS = _with_task(pb)
@@ -194,8 +201,8 @@ class PlanRepository:
     async def update(self, id: int, values: dict[str, Any]) -> PlanBlockResponse:
         return await self._write(update(pb).where(pb.c.id == id).values(values or {"id": pb.c.id}))
 
-    async def update_times(self, id: int, start: datetime, end: datetime) -> None:
-        values = {"started_at": start, "ended_at": end, "plan_date": start.date()}
+    async def update_times(self, id: int, start: datetime, end: datetime, plan_date: date) -> None:
+        values = {"started_at": start, "ended_at": end, "plan_date": plan_date}
         async with self._engine.begin() as conn:
             await conn.execute(update(pb).where(pb.c.id == id).values(values))
 

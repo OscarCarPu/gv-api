@@ -10,6 +10,7 @@ import pytest
 from gv_api.plan import PlanService
 from gv_api.plan.errors import (
     DaysOfWeekRequiredError,
+    EventAlreadyLinkedError,
     InvalidTimeRangeError,
     LabelRequiredError,
     LabelTooLongError,
@@ -137,6 +138,20 @@ async def test_create_linked_block_keeps_its_own_label() -> None:
     assert (repo.calls[1][1].task_id, repo.calls[1][1].label) == (42, "Sprint planning")
 
 
+async def test_create_links_a_free_event() -> None:
+    repo = FakeRepo(get_by_event_ref=NotFoundError(), has_overlap=False)
+    await svc(repo).create(create_req(label="Fonsagrada", event_ref="12"))
+    assert repo.names() == ["get_by_event_ref", "has_overlap", "create"]
+    assert repo.calls[2][1].event_ref == "12"
+
+
+async def test_create_rejects_an_event_another_block_holds() -> None:
+    repo = FakeRepo(get_by_event_ref=block(3, t(9), t(10)))
+    with pytest.raises(EventAlreadyLinkedError):
+        await svc(repo).create(create_req(label="Fonsagrada", event_ref="12"))
+    assert repo.names() == ["get_by_event_ref"]
+
+
 async def test_create_unknown_task() -> None:
     repo = FakeRepo(get_task_name=TaskNotFoundError())
     with pytest.raises(TaskNotFoundError):
@@ -186,6 +201,27 @@ async def test_update_clears_task_and_note() -> None:
     req = UpdatePlanBlockRequest(task_id=3, clear_task=True, note="n", clear_note=True)
     await svc(repo).update(5, req)
     assert repo.calls == [("update", 5, {"task_id": None, "note": None})]
+
+
+async def test_update_links_and_unlinks_an_event() -> None:
+    repo = FakeRepo(get_by_event_ref=NotFoundError())
+    await svc(repo).update(5, UpdatePlanBlockRequest(event_ref="12"))
+    assert repo.calls == [("get_by_event_ref", "12"), ("update", 5, {"event_ref": "12"})]
+
+    relink = FakeRepo(get_by_event_ref=block(5, t(9), t(10)))
+    await svc(relink).update(5, UpdatePlanBlockRequest(event_ref="12"))
+    assert relink.calls[-1] == ("update", 5, {"event_ref": "12"})
+
+    unlink = FakeRepo()
+    await svc(unlink).update(5, UpdatePlanBlockRequest(event_ref="12", clear_event_ref=True))
+    assert unlink.calls == [("update", 5, {"event_ref": None})]
+
+
+async def test_update_rejects_an_event_another_block_holds() -> None:
+    repo = FakeRepo(get_by_event_ref=block(3, t(9), t(10)))
+    with pytest.raises(EventAlreadyLinkedError):
+        await svc(repo).update(5, UpdatePlanBlockRequest(event_ref="12"))
+    assert repo.names() == ["get_by_event_ref"]
 
 
 async def test_update_end_only_keeps_the_plan_date() -> None:
@@ -242,9 +278,10 @@ async def test_delete_future_uses_the_clock() -> None:
 
 async def test_event_sync_and_detach() -> None:
     repo = FakeRepo(get_by_event_ref=block(5, t(9), t(10)))
-    await svc(repo).sync_event_time("ev", t(11), t(12))
+    start = datetime(2026, 5, 10, 22, 30, tzinfo=UTC)  # 00:30 on the 11th in Madrid
+    await svc(repo, MADRID).sync_event_time("ev", start, t(25))
     await svc(repo).detach_event("ev")
-    assert repo.calls[1] == ("update_times", 5, t(11), t(12))
+    assert repo.calls[1] == ("update_times", 5, start, t(25), date(2026, 5, 11))
     assert repo.calls[3] == ("clear_event_ref", 5)
 
     missing = FakeRepo(get_by_event_ref=NotFoundError())

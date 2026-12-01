@@ -18,7 +18,8 @@ The user's day plan: time-boxed blocks linked to a task (`task_id`), a calendar 
 | `task_name`        | string \| null   | Joined from `tasks.name`. `null` for free-time blocks (or if the task was deleted).  |
 | `label`            | string           | Always set, 1–200 chars. Auto-filled with task name on Create when omitted.          |
 | `note`             | string \| null   | Optional free-form note.                                                             |
-| `event_ref`        | string \| null   | Calendar event id this block was created from, if any. See [business_logic/plan.md](../business_logic/plan.md). |
+| `event_ref`        | string \| null   | Calendar event id this block is linked to, if any. See [business_logic/plan.md](../business_logic/plan.md). |
+| `event_name`       | string \| null   | Joined from the linked event's name. `null` when unlinked. Read-only.               |
 | `commitment_id`    | integer \| null  | Set when this block was generated from a recurring commitment.                       |
 | `task_type`        | string \| null   | Joined from `tasks.task_type` (`standard` / `continuous` / `recurring`). Read-only.  |
 | `task_recurrence`  | integer \| null  | Joined from `tasks.recurrence`. Days between recurrences.                            |
@@ -126,7 +127,7 @@ The read-only `task_*` fields are always present: the joined task state at fetch
   - **Content:** A `PlanBlock` (same shape as `blocks[]` items in `GET /plan/today`).
 - **Error Responses:**
   - **Code:** `400 Bad Request`
-    - **Content:** `Invalid Body`, `ended_at must be after started_at`, `label or task_id is required`, `label must be at most 200 characters`, `plan block overlaps with an existing one`, or `task not found` (when `task_id` references a row that does not exist).
+    - **Content:** `Invalid Body`, `ended_at must be after started_at`, `label or task_id is required`, `label must be at most 200 characters`, `plan block overlaps with an existing one`, `event is already linked to another plan block`, or `task not found` (when `task_id` references a row that does not exist).
   - **Code:** `500 Internal Server Error`
     - **Content:** `Failed to create plan block`
 
@@ -144,7 +145,9 @@ The read-only `task_*` fields are always present: the joined task state at fetch
     "clear_task": false,
     "label": "Sprint planning extended",
     "note": null,
-    "clear_note": true
+    "clear_note": true,
+    "event_ref": "12",
+    "clear_event_ref": false
   }
   ```
   - `started_at` (optional), `ended_at` (optional): RFC3339 timestamps. If only one is provided, it is validated against the persisted other side. Either change triggers an overlap recheck (excluding the row being updated).
@@ -152,12 +155,13 @@ The read-only `task_*` fields are always present: the joined task state at fetch
   - `clear_task` (optional, boolean): set to `true` to convert a linked block into a free-time block. Mutually exclusive with `task_id`.
   - `label` (optional): new label. Trimmed; must be 1–200 chars after trim.
   - `note` (optional), `clear_note` (optional, boolean): set or clear the note. Use `clear_note: true` to set to `null`.
+  - `event_ref` (optional), `clear_event_ref` (optional, boolean): link the block to a calendar event, or unlink it. `clear_event_ref` wins over `event_ref`. Linking does not move the block; it follows the event from the event's next time change.
 - **Success Response:**
   - **Code:** `200 OK`
   - **Content:** The updated `PlanBlock`.
 - **Error Responses:**
   - **Code:** `400 Bad Request`
-    - **Content:** `invalid plan block id`, `Invalid Body`, `ended_at must be after started_at`, `label or task_id is required`, `label must be at most 200 characters`, or `plan block overlaps with an existing one`.
+    - **Content:** `invalid plan block id`, `Invalid Body`, `ended_at must be after started_at`, `label or task_id is required`, `label must be at most 200 characters`, `plan block overlaps with an existing one`, or `event is already linked to another plan block`.
   - **Code:** `404 Not Found`
     - **Content:** `plan block not found`
   - **Code:** `500 Internal Server Error`
