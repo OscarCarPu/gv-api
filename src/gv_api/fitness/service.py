@@ -1,0 +1,214 @@
+from datetime import date, timedelta
+from decimal import Decimal
+from typing import Protocol
+from zoneinfo import ZoneInfo
+
+from gv_api.core.dates import Clock, parse_day, today_in, utcnow
+from gv_api.fitness.errors import InvalidError
+from gv_api.fitness.schemas import (
+    CreateWeightRequest,
+    CreateWorkoutRequest,
+    LinkedTask,
+    Overview,
+    Settings,
+    UpdateSettingsRequest,
+    WeekCompliance,
+    WeightEntry,
+    WeightStats,
+    Workout,
+    WorkoutStats,
+)
+from gv_api.tasks.errors import NotFoundError as TaskNotFoundError
+
+GOAL_KG = Decimal("65.00")
+WEEKLY_TARGET = 3
+WEEKS_SHOWN = 12
+COMPLIANCE_WEEKS = 4
+ROUTINES = ("A", "B", "C")
+MIN_KG, MAX_KG = Decimal(20), Decimal(400)
+MAX_COMMENT = 500
+
+_KG = Decimal("0.01")
+_PCT = Decimal("0.1")
+
+
+class Repository(Protocol):
+    async def list_weights(self) -> list[WeightEntry]: ...
+    async def upsert_weight(self, measured_on: date, weight_kg: Decimal) -> WeightEntry: ...
+    async def delete_weight(self, id: int) -> None: ...
+    async def list_workouts(self) -> list[Workout]: ...
+    async def create_workout(
+        self, done_on: date, routine: str, task_id: int | None, comment: str
+    ) -> Workout: ...
+    async def delete_workout(self, id: int) -> None: ...
+    async def get_task_id(self) -> int | None: ...
+    async def set_task_id(self, task_id: int | None) -> None: ...
+
+
+class Task(Protocol):
+    @property
+    def id(self) -> int: ...
+    @property
+    def name(self) -> str: ...
+    @property
+    def task_type(self) -> str: ...
+    @property
+    def project_name(self) -> str | None: ...
+
+
+class TaskLookup(Protocol):
+    async def get_task(self, id: int) -> Task: ...
+
+
+def week_start(d: date) -> date:
+    return d - timedelta(days=d.weekday())
+
+
+def next_routine(log: list[Workout]) -> str:
+    if not log:
+        return ROUTINES[0]
+    return ROUTINES[(ROUTINES.index(log[0].routine) + 1) % len(ROUTINES)]
+
+
+def weight_stats(entries: list[WeightEntry]) -> WeightStats:
+    if not entries:
+        return WeightStats(goal_kg=GOAL_KG)
+    start, current = entries[0].weight_kg, entries[-1].weight_kg
+    progress = None
+    if start > GOAL_KG:
+        pct = (start - current) / (start - GOAL_KG) * 100
+        progress = min(Decimal(100), max(Decimal(0), pct)).quantize(_PCT)
+    return WeightStats(
+        goal_kg=GOAL_KG,
+        start_kg=start,
+        current_kg=current,
+        lowest_kg=min(e.weight_kg for e in entries),
+        lost_kg=(start - current).quantize(_KG),
+        remaining_kg=max(Decimal(0), current - GOAL_KG).quantize(_KG),
+        progress_pct=progress,
+    )
+
+
+def weeks(log: list[Workout], today: date) -> list[WeekCompliance]:
+    first = week_start(today) - timedelta(weeks=WEEKS_SHOWN - 1)
+    done = dict.fromkeys((first + timedelta(weeks=i) for i in range(WEEKS_SHOWN)), 0)
+    for w in log:
+        start = week_start(w.done_on)
+        if start in done:
+            done[start] += 1
+    return [WeekCompliance(week_start=d, done=n, target=WEEKLY_TARGET) for d, n in done.items()]
+
+
+def workout_stats(log: list[Workout], series: list[WeekCompliance], today: date) -> WorkoutStats:
+    current = series[-1]
+    complete = series[-1 - COMPLIANCE_WEEKS : -1]
+    met = sum(min(w.done, w.target) for w in complete)
+    compliance = (Decimal(met) / (len(complete) * WEEKLY_TARGET) * 100).quantize(_PCT)
+    # The running week only adds to the streak once it is met; it never breaks it.
+    streak = 1 if current.done >= WEEKLY_TARGET else 0
+    for week in reversed(series[:-1]):
+        if week.done < week.target:
+            break
+        streak += 1
+    by_routine = dict.fromkeys(ROUTINES, 0)
+    for w in log:
+        by_routine[w.routine] += 1
+    return WorkoutStats(
+        total=len(log),
+        this_week=current.done,
+        this_month=sum(
+            1 for w in log if (w.done_on.year, w.done_on.month) == (today.year, today.month)
+        ),
+        by_routine=by_routine,
+        next_routine=next_routine(log),
+        compliance_pct=compliance,
+        streak_weeks=streak,
+    )
+
+
+class FitnessService:
+    def __init__(
+        self, repo: Repository, tasks: TaskLookup, loc: ZoneInfo, now: Clock = utcnow
+    ) -> None:
+        self._repo = repo
+        self._tasks = tasks
+        self._loc = loc
+        self._now = now
+
+    def _today(self) -> date:
+        return today_in(self._loc, self._now)
+
+    def _day(self, raw: str, field: str) -> date:
+        if not raw:
+            return self._today()
+        try:
+            day = parse_day(raw)
+        except ValueError:
+            raise InvalidError(f"{field} must be YYYY-MM-DD") from None
+        if day > self._today():
+            raise InvalidError(f"{field} cannot be in the future")
+        return day
+
+    async def _linked_task(self) -> LinkedTask | None:
+        task_id = await self._repo.get_task_id()
+        if task_id is None:
+            return None
+        try:
+            task = await self._tasks.get_task(task_id)
+        except TaskNotFoundError:
+            return None
+        return LinkedTask(
+            id=task.id, name=task.name, task_type=task.task_type, project_name=task.project_name
+        )
+
+    async def overview(self) -> Overview:
+        today = self._today()
+        entries = await self._repo.list_weights()
+        log = await self._repo.list_workouts()
+        series = weeks(log, today)
+        return Overview(
+            weekly_target=WEEKLY_TARGET,
+            task=await self._linked_task(),
+            weight=weight_stats(entries),
+            workouts=workout_stats(log, series, today),
+            weeks=series,
+            weights=entries,
+            log=log,
+        )
+
+    async def add_weight(self, req: CreateWeightRequest) -> WeightEntry:
+        if req.weight_kg is None:
+            raise InvalidError("weight_kg is required")
+        kg = req.weight_kg.quantize(_KG)
+        if not MIN_KG < kg < MAX_KG:
+            raise InvalidError(f"weight_kg must be between {MIN_KG} and {MAX_KG}")
+        return await self._repo.upsert_weight(self._day(req.measured_on, "measured_on"), kg)
+
+    async def delete_weight(self, id: int) -> None:
+        await self._repo.delete_weight(id)
+
+    async def add_workout(self, req: CreateWorkoutRequest) -> Workout:
+        routine = req.routine.strip().upper()
+        if routine not in ROUTINES:
+            raise InvalidError("routine must be A, B or C")
+        comment = req.comment.strip()
+        if len(comment) > MAX_COMMENT:
+            raise InvalidError("comment too long")
+        done_on = self._day(req.done_on, "done_on")
+        task_id = await self._repo.get_task_id()
+        return await self._repo.create_workout(done_on, routine, task_id, comment)
+
+    async def delete_workout(self, id: int) -> None:
+        await self._repo.delete_workout(id)
+
+    async def settings(self) -> Settings:
+        return Settings(task=await self._linked_task())
+
+    async def update_settings(self, req: UpdateSettingsRequest) -> Settings:
+        if req.task_id is not None:
+            try:
+                await self._tasks.get_task(req.task_id)
+            except TaskNotFoundError:
+                raise InvalidError("task not found") from None
+        await self._repo.set_task_id(req.task_id)
+        return await self.settings()

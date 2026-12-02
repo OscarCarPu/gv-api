@@ -1,0 +1,86 @@
+"""FitnessRepository against the test database."""
+
+from datetime import date
+from decimal import Decimal
+
+import pytest
+from sqlalchemy import text
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.ext.asyncio import AsyncEngine
+
+from gv_api.fitness import FitnessRepository
+from gv_api.fitness.errors import NotFoundError
+
+
+@pytest.fixture
+def repo(db: AsyncEngine) -> FitnessRepository:
+    return FitnessRepository(db)
+
+
+async def make_task(db: AsyncEngine, name: str = "Exercise") -> int:
+    async with db.begin() as conn:
+        row = await conn.execute(
+            text("INSERT INTO tasks (name, task_type) VALUES (:n, 'continuous') RETURNING id"),
+            {"n": name},
+        )
+        return int(row.scalar_one())
+
+
+async def test_weights_upsert_by_day_and_list_in_order(repo: FitnessRepository) -> None:
+    await repo.upsert_weight(date(2026, 12, 2), Decimal("74.1"))
+    first = await repo.upsert_weight(date(2026, 12, 1), Decimal("75"))
+    again = await repo.upsert_weight(date(2026, 12, 1), Decimal("74.85"))
+    assert again.id == first.id
+    assert again.weight_kg == Decimal("74.85")
+    listed = await repo.list_weights()
+    assert [(w.measured_on, w.weight_kg) for w in listed] == [
+        (date(2026, 12, 1), Decimal("74.85")),
+        (date(2026, 12, 2), Decimal("74.10")),
+    ]
+
+
+async def test_delete_weight(repo: FitnessRepository) -> None:
+    w = await repo.upsert_weight(date(2026, 12, 1), Decimal(75))
+    await repo.delete_weight(w.id)
+    assert await repo.list_weights() == []
+    with pytest.raises(NotFoundError):
+        await repo.delete_weight(w.id)
+
+
+async def test_workouts_newest_first(repo: FitnessRepository, db: AsyncEngine) -> None:
+    task = await make_task(db)
+    a = await repo.create_workout(date(2026, 12, 1), "A", task, "")
+    b = await repo.create_workout(date(2026, 12, 3), "B", None, "x")
+    c = await repo.create_workout(date(2026, 12, 1), "C", task, "")
+    assert [w.id for w in await repo.list_workouts()] == [b.id, c.id, a.id]
+    assert (b.routine, b.task_id, b.comment) == ("B", None, "x")
+
+
+async def test_routine_is_constrained(repo: FitnessRepository) -> None:
+    with pytest.raises(IntegrityError):
+        await repo.create_workout(date(2026, 12, 1), "D", None, "")
+
+
+async def test_delete_workout(repo: FitnessRepository) -> None:
+    w = await repo.create_workout(date(2026, 12, 1), "A", None, "")
+    await repo.delete_workout(w.id)
+    with pytest.raises(NotFoundError):
+        await repo.delete_workout(w.id)
+
+
+async def test_task_link_set_clear_and_cleared_by_task_delete(
+    repo: FitnessRepository, db: AsyncEngine
+) -> None:
+    assert await repo.get_task_id() is None
+    task = await make_task(db)
+    await repo.set_task_id(task)
+    assert await repo.get_task_id() == task
+    await repo.set_task_id(None)
+    assert await repo.get_task_id() is None
+
+    await repo.set_task_id(task)
+    w = await repo.create_workout(date(2026, 12, 1), "A", task, "")
+    async with db.begin() as conn:
+        await conn.execute(text("DELETE FROM tasks WHERE id = :id"), {"id": task})
+    assert await repo.get_task_id() is None
+    assert [x.task_id for x in await repo.list_workouts() if x.id == w.id] == [None]
