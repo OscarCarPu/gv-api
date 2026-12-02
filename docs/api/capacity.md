@@ -16,6 +16,9 @@ genuinely needs to start today from one that has weeks of slack. **Auth:** full-
 - "Busy" hours per day come from every `plan_blocks` row, whatever its kind (see
   [business_logic/plan.md](../business_logic/plan.md)) — calendar events themselves are never
   read directly; only a block someone actually committed to counts.
+- Busy hours count only while awake: from `AWAKE_FROM_HOUR` (default `8`) to midnight, local
+  time. A block that runs through the night (a multi-day trip) does not spend sleep hours.
+  The 16 h awake window minus the 14 h capacity leaves 2 h a day for meals and rest.
 - `free_hours = max(capacity_hours - busy_hours, 0)`, computed independently per day.
 
 ## Get Free/Busy Range

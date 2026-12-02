@@ -57,7 +57,7 @@ def build(cfg: Config, alerts: TelegramHandler | None = None) -> FastAPI:
         plan.PlanRepository(container.engine), task_service, cfg.location
     )
     capacity_service = capacity.CapacityService(
-        cfg.daily_capacity_hours, plan_service, cfg.location
+        cfg.daily_capacity_hours, plan_service, cfg.location, awake_from=cfg.awake_from_hour
     )
     # tasks and plan depend on each other, so urgency providers are wired with a setter.
     task_service.set_urgency_providers(capacity_service, plan_service)

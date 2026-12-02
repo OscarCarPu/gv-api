@@ -47,7 +47,7 @@ class Repository(Protocol):
     async def delete(self, id: int) -> None: ...
     async def delete_ending_after(self, t: datetime) -> None: ...
     async def sum_busy_hours_by_date(
-        self, first: date, last: date, tz: str
+        self, first: date, last: date, tz: str, awake_from: int
     ) -> dict[date, Decimal]: ...
     async def sum_planned_hours_by_task(
         self, task_ids: list[int], since: datetime
@@ -154,10 +154,13 @@ class PlanService:
                     )
                 day += timedelta(days=1)
 
-    async def busy_hours_by_date(self, first: date, end: date) -> dict[date, Decimal]:
+    async def busy_hours_by_date(
+        self, first: date, end: date, awake_from: int
+    ) -> dict[date, Decimal]:
+        """Busy hours per day, counted only from `awake_from` o'clock to midnight."""
         await self.ensure_recurring_blocks(first, end)
         return await self._repo.sum_busy_hours_by_date(
-            first, end - timedelta(days=1), self._loc.key
+            first, end - timedelta(days=1), self._loc.key, awake_from
         )
 
     async def planned_hours_by_task(

@@ -34,6 +34,7 @@ def test_defaults() -> None:
     assert cfg.backup_keep_hourly == timedelta(days=2)
     assert cfg.backup_keep_daily == timedelta(days=30)
     assert cfg.daily_capacity_hours == 14.0
+    assert cfg.awake_from_hour == 8
     assert cfg.printer_recording_overlay is True
     assert cfg.printer_recordings_max_bytes == 30 * (1 << 30)
     assert cfg.prusa_connect_token_file == "/data/prusa/connect.json"
@@ -134,6 +135,7 @@ def test_typed_values_and_empty_is_unset(
         ("HEALTH_TIMEOUT_MS", "abc"),
         ("HEALTH_TIMEOUT_MS", "-5"),
         ("DAILY_CAPACITY_HOURS", "nope"),
+        ("AWAKE_FROM_HOUR", "24"),
         ("PRINTER_RECORDING_OVERLAY", "maybe"),
     ],
 )

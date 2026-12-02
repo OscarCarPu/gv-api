@@ -363,12 +363,13 @@ async def test_generation_fills_matching_weekdays_not_existing_or_skipped() -> N
 
 async def test_busy_hours_generate_first_and_pass_an_inclusive_end() -> None:
     repo = FakeRepo(list_active_commitments=[], sum_busy_hours_by_date={})
-    await svc(repo, MADRID).busy_hours_by_date(date(2026, 5, 4), date(2026, 5, 11))
+    await svc(repo, MADRID).busy_hours_by_date(date(2026, 5, 4), date(2026, 5, 11), 8)
     assert repo.calls[-1] == (
         "sum_busy_hours_by_date",
         date(2026, 5, 4),
         date(2026, 5, 10),
         "Europe/Madrid",
+        8,
     )
 
 
