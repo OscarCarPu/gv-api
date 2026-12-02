@@ -68,15 +68,20 @@ WITH tz_blocks AS (
 ),
 days AS (
     SELECT generate_series(CAST(:first AS date), CAST(:last AS date), interval '1 day') AS day
+),
+windows AS (
+    SELECT day, day + make_interval(hours => CAST(:awake_from AS int)) AS wake,
+           day + interval '1 day' AS sleep
+    FROM days
 )
-SELECT days.day::date AS day,
-       SUM(GREATEST(0, EXTRACT(EPOCH FROM (
-           LEAST(tz.local_end, days.day + interval '1 day') - GREATEST(tz.local_start, days.day)
-       )) / 3600.0))::numeric AS hours
-FROM days
-JOIN tz_blocks tz ON tz.local_start < days.day + interval '1 day' AND tz.local_end > days.day
-GROUP BY days.day
-ORDER BY days.day
+SELECT w.day::date AS day,
+       SUM(EXTRACT(EPOCH FROM (
+           LEAST(tz.local_end, w.sleep) - GREATEST(tz.local_start, w.wake)
+       )) / 3600.0)::numeric AS hours
+FROM windows w
+JOIN tz_blocks tz ON tz.local_start < w.sleep AND tz.local_end > w.wake
+GROUP BY w.day
+ORDER BY w.day
 """)
 
 # A block already under way counts only from `since`.
@@ -211,9 +216,13 @@ class PlanRepository:
         async with self._engine.begin() as conn:
             await conn.execute(delete(pb).where(pb.c.ended_at >= t))
 
-    async def sum_busy_hours_by_date(self, first: date, last: date, tz: str) -> dict[date, Decimal]:
+    async def sum_busy_hours_by_date(
+        self, first: date, last: date, tz: str, awake_from: int
+    ) -> dict[date, Decimal]:
         async with self._engine.connect() as conn:
-            rows = await conn.execute(_BUSY_HOURS, {"tz": tz, "first": first, "last": last})
+            rows = await conn.execute(
+                _BUSY_HOURS, {"tz": tz, "first": first, "last": last, "awake_from": awake_from}
+            )
         return {r.day: r.hours for r in rows}
 
     async def sum_planned_hours_by_task(

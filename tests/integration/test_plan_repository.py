@@ -89,8 +89,28 @@ async def test_sum_busy_hours_counts_every_block(
     await add(repo, at(day, 9), at(day, 10.5), task_id=task_id)
     await add(repo, at(day, 14), at(day, 15), event_ref="42")
     await add(repo, at(day, 18), at(day, 18.5), "Free time")
-    busy = await repo.sum_busy_hours_by_date(day, day, MADRID.key)
+    busy = await repo.sum_busy_hours_by_date(day, day, MADRID.key, 8)
     assert busy == {day: Decimal(3)}
+
+
+async def test_sum_busy_hours_counts_only_awake_hours(
+    repo: PlanRepository, tasks_repo: TasksRepository
+) -> None:
+    task_id = await new_task(tasks_repo)
+    day = date(2026, 9, 1)
+    await add(repo, at(day, 6), at(day, 9), task_id=task_id)
+    await add(repo, at(day, 22), at(day, 23), "Late")
+    busy = await repo.sum_busy_hours_by_date(day, day, MADRID.key, 8)
+    assert busy == {day: Decimal(2)}, "06:00-08:00 is asleep; only 08:00-09:00 and 22-23 count"
+
+
+async def test_sum_busy_hours_skips_a_block_entirely_asleep(
+    repo: PlanRepository, tasks_repo: TasksRepository
+) -> None:
+    task_id = await new_task(tasks_repo)
+    day = date(2026, 9, 1)
+    await add(repo, at(day, 2), at(day, 7), task_id=task_id)
+    assert await repo.sum_busy_hours_by_date(day, day, MADRID.key, 8) == {}
 
 
 async def test_sum_busy_hours_splits_multi_day_blocks(
@@ -98,12 +118,12 @@ async def test_sum_busy_hours_splits_multi_day_blocks(
 ) -> None:
     task_id = await new_task(tasks_repo)
     day = date(2026, 9, 1)
-    await add(repo, at(day, 18), at(day + timedelta(days=2), 8), task_id=task_id)
-    busy = await repo.sum_busy_hours_by_date(day, day + timedelta(days=3), MADRID.key)
+    await add(repo, at(day, 18), at(day + timedelta(days=2), 15), task_id=task_id)
+    busy = await repo.sum_busy_hours_by_date(day, day + timedelta(days=3), MADRID.key, 8)
     assert busy == {
         day: Decimal(6),
-        day + timedelta(days=1): Decimal(24),
-        day + timedelta(days=2): Decimal(8),
+        day + timedelta(days=1): Decimal(16),
+        day + timedelta(days=2): Decimal(7),
     }
 
 

@@ -30,10 +30,12 @@ NOON = datetime(2026, 9, 20, 12, tzinfo=UTC)
 class Busy:
     def __init__(self, busy: dict[date, Decimal] | Exception | None = None) -> None:
         self.busy = busy or {}
-        self.calls: list[tuple[date, date]] = []
+        self.calls: list[tuple[date, date, int]] = []
 
-    async def busy_hours_by_date(self, first: date, end: date) -> dict[date, Decimal]:
-        self.calls.append((first, end))
+    async def busy_hours_by_date(
+        self, first: date, end: date, awake_from: int
+    ) -> dict[date, Decimal]:
+        self.calls.append((first, end, awake_from))
         if isinstance(self.busy, Exception):
             raise self.busy
         return self.busy
@@ -53,7 +55,7 @@ async def test_one_entry_per_day() -> None:
     ]
     got = await svc(busy).free_busy_range(date(2026, 9, 21), date(2026, 9, 22))
     assert got[0].free_hours == Decimal(5), "busy hours come off capacity"
-    assert busy.calls[-1] == (date(2026, 9, 21), date(2026, 9, 22))
+    assert busy.calls[-1] == (date(2026, 9, 21), date(2026, 9, 22), 8)
 
 
 async def test_busy_beyond_capacity_floors_free_time_at_zero() -> None:

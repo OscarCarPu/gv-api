@@ -68,6 +68,7 @@ class Config(BaseSettings):
     printer_recording_font: str = ""
 
     daily_capacity_hours: float = 14.0
+    awake_from_hour: int = Field(default=8, ge=0, le=23)  # busy hours count from here to midnight
     health_timeout_ms: Ms = 2000
 
     backup_dir: str = "/backups"
