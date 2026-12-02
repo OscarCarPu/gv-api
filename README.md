@@ -54,6 +54,7 @@ requests or jobs.
 | **Plan** | Daily time blocks, linked to tasks, events or recurring commitments. | [plan](docs/api/plan.md) |
 | **Capacity** | Free and busy hours per day. | [capacity](docs/api/capacity.md) |
 | **Finance** | Accounts, categories, transactions, monthly/yearly budgets and stats. | [finance](docs/api/finance.md) |
+| **Fitness** | Weight log, workout sessions (routines A/B/C) linked to a task, goal and compliance stats. | [fitness](docs/api/fitness.md) |
 | **Rutas** | Concello marks: which municipalities were visited and when. Semiprivate auth. | [rutas](docs/api/rutas.md) |
 | **Printers** | PrusaLink telemetry, job control, print files, camera and recordings. Semiprivate auth. | [printers](docs/api/printers.md) |
 | **Calendar** | Events: a name and a time range, linkable from plan blocks. | [calendar](docs/api/calendar.md) |

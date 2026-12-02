@@ -19,6 +19,7 @@ from gv_api import (
     capacity,
     failover,
     finance,
+    fitness,
     plan,
     printers,
     rutas,
@@ -69,6 +70,11 @@ def build(cfg: Config, alerts: TelegramHandler | None = None) -> FastAPI:
         finance.FinanceService(finance.FinanceRepository(container.engine), cfg.location)
     )
     container.provide(rutas.RutasService(rutas.RutasRepository(container.engine)))
+    container.provide(
+        fitness.FitnessService(
+            fitness.FitnessRepository(container.engine), task_service, cfg.location
+        )
+    )
     printers_service = printers.PrintersService(printers.settings(cfg))
     container.provide(printers_service)
     backup_service = backup.backup_service(cfg, container.engine)
@@ -125,6 +131,7 @@ def build(cfg: Config, alerts: TelegramHandler | None = None) -> FastAPI:
             capacity.router,
             calendar.router,
             finance.router,
+            fitness.router,
             rutas.router,
             printers.router,
             printers.public_router,
