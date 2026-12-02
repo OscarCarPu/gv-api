@@ -148,7 +148,7 @@ test: test-integration-db
 
 # Authenticate and print a JWT token for manual testing
 auth:
-	@python scripts/auth.py
+	@uv run python scripts/auth.py
 
 # Log in to Prusa Connect from the running container; asks for the code Prusa emails
 prusa-login:
