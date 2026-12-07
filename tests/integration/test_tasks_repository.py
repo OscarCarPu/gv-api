@@ -321,6 +321,14 @@ async def test_tasks_by_due_date(repo: TasksRepository) -> None:
     assert [r.priority for r in rows] == [5, 3, 3, 3]
 
 
+async def test_tasks_by_due_date_counts_running_entry(repo: TasksRepository) -> None:
+    t = await task(repo, "t", due=date(2026, 4, 1), estimate="3")
+    await entry(repo, t.id, NOW, 60)
+    await entry(repo, t.id, datetime.now(UTC) - timedelta(minutes=30))
+    [row] = await repo.get_tasks_by_due_date()
+    assert 3600 + 1800 <= row.time_spent < 3600 + 1800 + 60
+
+
 async def test_tasks_fast(repo: TasksRepository) -> None:
     active = await project(repo, "active", started_at=NOW)
     idle = await project(repo, "idle")

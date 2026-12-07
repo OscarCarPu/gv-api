@@ -63,6 +63,11 @@ _TIME_SPENT = (
     " AS time_spent"
 )
 
+_TIME_SPENT_INCL_RUNNING = (
+    "COALESCE(SUM(EXTRACT(EPOCH FROM (COALESCE(te.finished_at, now()) - te.started_at)))::bigint,"
+    " 0)::bigint AS time_spent"
+)
+
 _PARENT_CANDIDATES = text("""
 WITH RECURSIVE
 subtree AS (
@@ -178,11 +183,11 @@ _TASKS_BY_DUE_DATE = text(f"""
 SELECT t.id, t.name, t.description, e.effective_due_at AS due_at, t.started_at, t.task_type,
     t.recurrence, t.priority, t.estimate_hours,
     p.id AS project_id, p.name AS project_name, p.due_at AS project_due_at,
-    {_TIME_SPENT}, {_DEPS}
+    {_TIME_SPENT_INCL_RUNNING}, {_DEPS}
 FROM tasks t
 JOIN task_effective_due e ON e.task_id = t.id
 LEFT JOIN projects p ON p.id = t.project_id
-LEFT JOIN time_entries te ON te.task_id = t.id AND te.finished_at IS NOT NULL
+LEFT JOIN time_entries te ON te.task_id = t.id
 WHERE t.finished_at IS NULL AND (e.effective_due_at IS NOT NULL OR p.due_at IS NOT NULL)
 GROUP BY t.id, p.id, e.effective_due_at
 ORDER BY e.effective_due_at ASC NULLS LAST, p.due_at ASC NULLS LAST, t.name
