@@ -1,8 +1,9 @@
 # Fitness
 
 Weight loss tracking: a weight log, a log of workout sessions (routines A, B and C), the task
-sessions are linked to, and the stats the web page shows. The routines' content is static and
-lives in gv-web; the API only knows their letters.
+sessions are linked to, the exercises of each routine with the weight lifted on each, and the
+stats the web page shows. A routine's exercises live here (migration `0005_exercises` seeds the
+gym plan); the rest of its content (session structure, cardio, stretches) is static in gv-web.
 
 **Auth:** full token only.
 
@@ -28,6 +29,29 @@ service's zone (`TZ`); weeks start on Monday.
 | `task_id` | integer \| null | The linked task when the session was logged. Deleting the task sets it to null. |
 | `comment` | string          | Up to 500 chars, defaults to `""`.                       |
 
+### Exercise
+
+| Field      | Type           | Notes                                                        |
+|------------|----------------|--------------------------------------------------------------|
+| `id`       | integer        | Server-assigned.                                             |
+| `routine`  | string         | `A`, `B` or `C`.                                             |
+| `position` | integer        | Order within the routine; a new exercise goes last.          |
+| `name`     | string         | Required, up to 100 chars.                                   |
+| `reps`     | string         | Free text (`"3 × 12"`, `"3 × 20-30 s"`), up to 50 chars.     |
+| `notes`    | string         | Technique cue, up to 300 chars.                              |
+| `last_kg`  | string \| null | Overview only: the latest lift.                              |
+| `best_kg`  | string \| null | Overview only: the heaviest lift.                            |
+| `lifts`    | Lift[]         | Overview only, oldest first.                                 |
+
+### Lift
+
+| Field         | Type    | Notes                                                |
+|---------------|---------|------------------------------------------------------|
+| `id`          | integer | Server-assigned.                                     |
+| `exercise_id` | integer | Deleting the exercise deletes its lifts.             |
+| `lifted_on`   | string  | `YYYY-MM-DD`. One per exercise and day.              |
+| `weight_kg`   | string  | `NUMERIC(6,2)`, 0 or more and under 1000.            |
+
 ---
 
 ## Overview
@@ -52,7 +76,12 @@ service's zone (`TZ`); weeks start on Monday.
     },
     "weeks": [{ "week_start": "2026-11-30", "done": 1, "target": 3 }],
     "weights": [{ "id": 1, "measured_on": "2026-09-14", "weight_kg": "78.40" }],
-    "log": [{ "id": 27, "done_on": "2026-12-01", "routine": "A", "task_id": 12, "comment": "" }]
+    "log": [{ "id": 27, "done_on": "2026-12-01", "routine": "A", "task_id": 12, "comment": "" }],
+    "exercises": [{
+      "id": 1, "routine": "A", "position": 1, "name": "Prensa de piernas", "reps": "3 × 12",
+      "notes": "…", "last_kg": "80.00", "best_kg": "80.00",
+      "lifts": [{ "id": 3, "exercise_id": 1, "lifted_on": "2026-12-01", "weight_kg": "80.00" }]
+    }]
   }
   ```
 - **Notes:**
@@ -67,6 +96,7 @@ service's zone (`TZ`); weeks start on Monday.
     week). `streak_weeks` counts consecutive complete weeks that met the target; the running
     week adds one once met and never breaks the streak.
   - `task` is `null` when none is linked.
+  - `exercises` ordered by routine, then position.
 
 ## Log weight
 
@@ -106,3 +136,23 @@ service's zone (`TZ`); weeks start on Monday.
 - `PUT /fitness/settings` with `{ "task_id": 12 }` links a task, `{ "task_id": null }` unlinks.
   Answers like `GET`. `400 task not found` for an unknown task. Sessions already logged keep
   the task they were logged with.
+
+## Exercises
+
+- `POST /fitness/exercises` — body `{ "routine": "A", "name": "…", "reps": "3 × 12", "notes": "" }`.
+  `201` with the exercise (without `last_kg`, `best_kg`, `lifts`), placed last in its routine.
+- `PUT /fitness/exercises/{id}` — body `{ "name", "reps", "notes" }`, all replaced. `200` with
+  the exercise; `404` when missing. The routine cannot be changed.
+- `DELETE /fitness/exercises/{id}` — `204`, its lifts go with it; `404` when missing.
+- **Errors:** `400` — `routine must be A, B or C`, `name is required`, `name too long`,
+  `reps too long`, `notes too long`, `invalid exercise id`.
+
+## Lifts
+
+- `POST /fitness/exercises/{id}/lifts` — body `{ "lifted_on": "2026-12-10", "weight_kg": 42.5 }`.
+  `lifted_on` defaults to today; a second lift on the same day replaces the first. `201` with
+  the lift; `404` when the exercise is missing.
+- `DELETE /fitness/lifts/{id}` — `204`; `404` when missing.
+- **Errors:** `400` — `weight_kg is required`, `weight_kg must be at least 0 and under 1000`,
+  `lifted_on must be YYYY-MM-DD`, `lifted_on cannot be in the future`, `invalid exercise id`,
+  `invalid lift id`.

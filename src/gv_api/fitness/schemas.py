@@ -55,6 +55,28 @@ class WorkoutStats(ApiModel):
     streak_weeks: int
 
 
+class Lift(ApiModel):
+    id: int
+    exercise_id: int
+    lifted_on: Day
+    weight_kg: Money
+
+
+class ExerciseInfo(ApiModel):
+    id: int
+    routine: str
+    position: int
+    name: str
+    reps: str
+    notes: str
+
+
+class Exercise(ExerciseInfo):
+    last_kg: Money | None = None
+    best_kg: Money | None = None
+    lifts: list[Lift]
+
+
 class Overview(ApiModel):
     weekly_target: int
     task: LinkedTask | None = None
@@ -63,6 +85,7 @@ class Overview(ApiModel):
     weeks: list[WeekCompliance]
     weights: list[WeightEntry]
     log: list[Workout]
+    exercises: list[Exercise]
 
 
 class CreateWeightRequest(Body):
@@ -78,3 +101,21 @@ class CreateWorkoutRequest(Body):
 
 class UpdateSettingsRequest(Body):
     task_id: Int32 | None = None  # null unlinks
+
+
+class CreateExerciseRequest(Body):
+    routine: str = ""
+    name: str = ""
+    reps: str = ""
+    notes: str = ""
+
+
+class UpdateExerciseRequest(Body):
+    name: str = ""
+    reps: str = ""
+    notes: str = ""
+
+
+class CreateLiftRequest(Body):
+    lifted_on: str = ""  # YYYY-MM-DD, today when empty
+    weight_kg: Decimal | None = None

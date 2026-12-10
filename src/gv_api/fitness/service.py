@@ -6,11 +6,17 @@ from zoneinfo import ZoneInfo
 from gv_api.core.dates import Clock, parse_day, today_in, utcnow
 from gv_api.fitness.errors import InvalidError
 from gv_api.fitness.schemas import (
+    CreateExerciseRequest,
+    CreateLiftRequest,
     CreateWeightRequest,
     CreateWorkoutRequest,
+    Exercise,
+    ExerciseInfo,
+    Lift,
     LinkedTask,
     Overview,
     Settings,
+    UpdateExerciseRequest,
     UpdateSettingsRequest,
     WeekCompliance,
     WeightEntry,
@@ -27,6 +33,8 @@ COMPLIANCE_WEEKS = 4
 ROUTINES = ("A", "B", "C")
 MIN_KG, MAX_KG = Decimal(20), Decimal(400)
 MAX_COMMENT = 500
+MAX_LIFT_KG = Decimal(1000)
+MAX_NAME, MAX_REPS, MAX_NOTES = 100, 50, 300
 
 _KG = Decimal("0.01")
 _PCT = Decimal("0.1")
@@ -43,6 +51,15 @@ class Repository(Protocol):
     async def delete_workout(self, id: int) -> None: ...
     async def get_task_id(self) -> int | None: ...
     async def set_task_id(self, task_id: int | None) -> None: ...
+    async def list_exercises(self) -> list[ExerciseInfo]: ...
+    async def create_exercise(
+        self, routine: str, name: str, reps: str, notes: str
+    ) -> ExerciseInfo: ...
+    async def update_exercise(self, id: int, name: str, reps: str, notes: str) -> ExerciseInfo: ...
+    async def delete_exercise(self, id: int) -> None: ...
+    async def list_lifts(self) -> list[Lift]: ...
+    async def upsert_lift(self, exercise_id: int, lifted_on: date, weight_kg: Decimal) -> Lift: ...
+    async def delete_lift(self, id: int) -> None: ...
 
 
 class Task(Protocol):
@@ -126,6 +143,37 @@ def workout_stats(log: list[Workout], series: list[WeekCompliance], today: date)
     )
 
 
+def with_lifts(infos: list[ExerciseInfo], all_lifts: list[Lift]) -> list[Exercise]:
+    by_exercise: dict[int, list[Lift]] = {}
+    for lift in sorted(all_lifts, key=lambda lf: (lf.lifted_on, lf.id)):
+        by_exercise.setdefault(lift.exercise_id, []).append(lift)
+    out = []
+    for info in infos:
+        own = by_exercise.get(info.id, [])
+        out.append(
+            Exercise(
+                **info.model_dump(),
+                last_kg=own[-1].weight_kg if own else None,
+                best_kg=max(lf.weight_kg for lf in own) if own else None,
+                lifts=own,
+            )
+        )
+    return out
+
+
+def _exercise_fields(name: str, reps: str, notes: str) -> tuple[str, str, str]:
+    name, reps, notes = name.strip(), reps.strip(), notes.strip()
+    if not name:
+        raise InvalidError("name is required")
+    if len(name) > MAX_NAME:
+        raise InvalidError("name too long")
+    if len(reps) > MAX_REPS:
+        raise InvalidError("reps too long")
+    if len(notes) > MAX_NOTES:
+        raise InvalidError("notes too long")
+    return name, reps, notes
+
+
 class FitnessService:
     def __init__(
         self, repo: Repository, tasks: TaskLookup, loc: ZoneInfo, now: Clock = utcnow
@@ -174,6 +222,7 @@ class FitnessService:
             weeks=series,
             weights=entries,
             log=log,
+            exercises=with_lifts(await self._repo.list_exercises(), await self._repo.list_lifts()),
         )
 
     async def add_weight(self, req: CreateWeightRequest) -> WeightEntry:
@@ -212,3 +261,29 @@ class FitnessService:
                 raise InvalidError("task not found") from None
         await self._repo.set_task_id(req.task_id)
         return await self.settings()
+
+    async def add_exercise(self, req: CreateExerciseRequest) -> ExerciseInfo:
+        routine = req.routine.strip().upper()
+        if routine not in ROUTINES:
+            raise InvalidError("routine must be A, B or C")
+        name, reps, notes = _exercise_fields(req.name, req.reps, req.notes)
+        return await self._repo.create_exercise(routine, name, reps, notes)
+
+    async def update_exercise(self, id: int, req: UpdateExerciseRequest) -> ExerciseInfo:
+        name, reps, notes = _exercise_fields(req.name, req.reps, req.notes)
+        return await self._repo.update_exercise(id, name, reps, notes)
+
+    async def delete_exercise(self, id: int) -> None:
+        await self._repo.delete_exercise(id)
+
+    async def add_lift(self, exercise_id: int, req: CreateLiftRequest) -> Lift:
+        if req.weight_kg is None:
+            raise InvalidError("weight_kg is required")
+        kg = req.weight_kg.quantize(_KG)
+        if not Decimal(0) <= kg < MAX_LIFT_KG:
+            raise InvalidError(f"weight_kg must be at least 0 and under {MAX_LIFT_KG}")
+        day = self._day(req.lifted_on, "lifted_on")
+        return await self._repo.upsert_lift(exercise_id, day, kg)
+
+    async def delete_lift(self, id: int) -> None:
+        await self._repo.delete_lift(id)

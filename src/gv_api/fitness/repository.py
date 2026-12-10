@@ -1,15 +1,17 @@
 from datetime import date
 from decimal import Decimal
 
-from sqlalchemy import delete, select
+from sqlalchemy import delete, func, select, update
 from sqlalchemy.dialects.postgresql import insert
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncEngine
 
 from gv_api.fitness.errors import NotFoundError
-from gv_api.fitness.schemas import WeightEntry, Workout
+from gv_api.fitness.schemas import ExerciseInfo, Lift, WeightEntry, Workout
+from gv_api.fitness.tables import exercise_lifts as lifts
+from gv_api.fitness.tables import exercises, workouts
 from gv_api.fitness.tables import fitness_settings as settings
 from gv_api.fitness.tables import weight_entries as weights
-from gv_api.fitness.tables import workouts
 
 _WEIGHT = (weights.c.id, weights.c.measured_on, weights.c.weight_kg)
 _WORKOUT = (
@@ -19,6 +21,16 @@ _WORKOUT = (
     workouts.c.task_id,
     workouts.c.comment,
 )
+
+_EXERCISE = (
+    exercises.c.id,
+    exercises.c.routine,
+    exercises.c.position,
+    exercises.c.name,
+    exercises.c.reps,
+    exercises.c.notes,
+)
+_LIFT = (lifts.c.id, lifts.c.exercise_id, lifts.c.lifted_on, lifts.c.weight_kg)
 
 
 class FitnessRepository:
@@ -86,3 +98,74 @@ class FitnessRepository:
         )
         async with self._engine.begin() as conn:
             await conn.execute(stmt)
+
+    async def list_exercises(self) -> list[ExerciseInfo]:
+        stmt = select(*_EXERCISE).order_by(
+            exercises.c.routine, exercises.c.position, exercises.c.id
+        )
+        async with self._engine.connect() as conn:
+            rows = await conn.execute(stmt)
+        return [ExerciseInfo.model_construct(**r._mapping) for r in rows]
+
+    async def create_exercise(self, routine: str, name: str, reps: str, notes: str) -> ExerciseInfo:
+        position = (
+            select(func.coalesce(func.max(exercises.c.position), 0) + 1)
+            .where(exercises.c.routine == routine)
+            .scalar_subquery()
+        )
+        stmt = (
+            exercises.insert()
+            .values(routine=routine, position=position, name=name, reps=reps, notes=notes)
+            .returning(*_EXERCISE)
+        )
+        async with self._engine.begin() as conn:
+            row = (await conn.execute(stmt)).one()
+        return ExerciseInfo.model_construct(**row._mapping)
+
+    async def update_exercise(self, id: int, name: str, reps: str, notes: str) -> ExerciseInfo:
+        stmt = (
+            update(exercises)
+            .where(exercises.c.id == id)
+            .values(name=name, reps=reps, notes=notes)
+            .returning(*_EXERCISE)
+        )
+        async with self._engine.begin() as conn:
+            row = (await conn.execute(stmt)).one_or_none()
+        if row is None:
+            raise NotFoundError
+        return ExerciseInfo.model_construct(**row._mapping)
+
+    async def delete_exercise(self, id: int) -> None:
+        async with self._engine.begin() as conn:
+            result = await conn.execute(delete(exercises).where(exercises.c.id == id))
+        if result.rowcount == 0:
+            raise NotFoundError
+
+    async def list_lifts(self) -> list[Lift]:
+        stmt = select(*_LIFT).order_by(lifts.c.lifted_on, lifts.c.id)
+        async with self._engine.connect() as conn:
+            rows = await conn.execute(stmt)
+        return [Lift.model_construct(**r._mapping) for r in rows]
+
+    async def upsert_lift(self, exercise_id: int, lifted_on: date, weight_kg: Decimal) -> Lift:
+        stmt = (
+            insert(lifts)
+            .values(exercise_id=exercise_id, lifted_on=lifted_on, weight_kg=weight_kg)
+            .on_conflict_do_update(
+                index_elements=[lifts.c.exercise_id, lifts.c.lifted_on],
+                set_={"weight_kg": weight_kg},
+            )
+            .returning(*_LIFT)
+        )
+        try:
+            async with self._engine.begin() as conn:
+                row = (await conn.execute(stmt)).one()
+        except IntegrityError:
+            raise NotFoundError from None
+        return Lift.model_construct(**row._mapping)
+
+    async def delete_lift(self, id: int) -> None:
+        async with self._engine.begin() as conn:
+            result = await conn.execute(delete(lifts).where(lifts.c.id == id))
+        if result.rowcount == 0:
+            raise NotFoundError
