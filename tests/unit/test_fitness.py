@@ -17,8 +17,13 @@ from gv_api.core.app import create_app
 from gv_api.fitness import FitnessService
 from gv_api.fitness.errors import InvalidError, NotFoundError
 from gv_api.fitness.schemas import (
+    CreateExerciseRequest,
+    CreateLiftRequest,
     CreateWeightRequest,
     CreateWorkoutRequest,
+    ExerciseInfo,
+    Lift,
+    UpdateExerciseRequest,
     UpdateSettingsRequest,
     WeightEntry,
     Workout,
@@ -54,11 +59,21 @@ def workout(id: int, day: date, routine: str = "A") -> Workout:
     return Workout(id=id, done_on=day, routine=routine, task_id=None, comment="")
 
 
+def exercise(id: int, routine: str = "A", name: str = "Prensa") -> ExerciseInfo:
+    return ExerciseInfo(id=id, routine=routine, position=id, name=name, reps="3 x 12", notes="")
+
+
+def lift(id: int, exercise_id: int, day: date, kg: str) -> Lift:
+    return Lift(id=id, exercise_id=exercise_id, lifted_on=day, weight_kg=Decimal(kg))
+
+
 @dataclass
 class FakeRepo:
     weights: list[WeightEntry] = field(default_factory=list)
     log: list[Workout] = field(default_factory=list)
     task_id: int | None = None
+    exercises: list[ExerciseInfo] = field(default_factory=list)
+    lifts: list[Lift] = field(default_factory=list)
     calls: list[tuple[object, ...]] = field(default_factory=list)
     fail: Exception | None = None
 
@@ -101,6 +116,39 @@ class FakeRepo:
     async def set_task_id(self, task_id: int | None) -> None:
         self._call("set_task_id", task_id)
         self.task_id = task_id
+
+    async def list_exercises(self) -> list[ExerciseInfo]:
+        return list(self.exercises)
+
+    async def create_exercise(self, routine: str, name: str, reps: str, notes: str) -> ExerciseInfo:
+        self._call("create_exercise", routine, name, reps, notes)
+        return ExerciseInfo(id=1, routine=routine, position=1, name=name, reps=reps, notes=notes)
+
+    async def update_exercise(self, id: int, name: str, reps: str, notes: str) -> ExerciseInfo:
+        self._call("update_exercise", id, name, reps, notes)
+        found = [e for e in self.exercises if e.id == id]
+        if not found:
+            raise NotFoundError
+        return found[0].model_copy(update={"name": name, "reps": reps, "notes": notes})
+
+    async def delete_exercise(self, id: int) -> None:
+        self._call("delete_exercise", id)
+        if id not in {e.id for e in self.exercises}:
+            raise NotFoundError
+
+    async def list_lifts(self) -> list[Lift]:
+        return list(self.lifts)
+
+    async def upsert_lift(self, exercise_id: int, lifted_on: date, weight_kg: Decimal) -> Lift:
+        self._call("upsert_lift", exercise_id, lifted_on, weight_kg)
+        if exercise_id not in {e.id for e in self.exercises}:
+            raise NotFoundError
+        return Lift(id=1, exercise_id=exercise_id, lifted_on=lifted_on, weight_kg=weight_kg)
+
+    async def delete_lift(self, id: int) -> None:
+        self._call("delete_lift", id)
+        if id not in {lf.id for lf in self.lifts}:
+            raise NotFoundError
 
 
 class FakeTasks:
@@ -415,3 +463,120 @@ async def test_settings_round_trip() -> None:
         400,
         {"error": "task not found"},
     )
+
+
+# Exercises
+
+
+async def test_overview_groups_lifts_by_exercise() -> None:
+    repo = FakeRepo(
+        exercises=[exercise(1), exercise(2, "B", "Goblet")],
+        lifts=[
+            lift(3, 1, date(2026, 12, 1), "60"),
+            lift(1, 1, date(2026, 11, 20), "50"),
+            lift(2, 1, date(2026, 11, 27), "65"),
+        ],
+    )
+    first, second = (await svc(repo).overview()).exercises
+    assert [lf.id for lf in first.lifts] == [1, 2, 3]
+    assert (first.last_kg, first.best_kg) == (Decimal(60), Decimal(65))
+    assert (second.lifts, second.last_kg, second.best_kg) == ([], None, None)
+
+
+async def test_add_exercise_trims_and_uppercases() -> None:
+    repo = FakeRepo()
+    req = CreateExerciseRequest(routine=" c ", name="  Hip thrust ", reps=" 3 x 12 ", notes=" x ")
+    created = await svc(repo).add_exercise(req)
+    assert repo.calls == [("create_exercise", "C", "Hip thrust", "3 x 12", "x")]
+    assert created.name == "Hip thrust"
+
+
+@pytest.mark.parametrize(
+    ("req", "message"),
+    [
+        (CreateExerciseRequest(routine="D", name="x"), "routine must be A, B or C"),
+        (CreateExerciseRequest(routine="A", name="  "), "name is required"),
+        (CreateExerciseRequest(routine="A", name="x" * 101), "name too long"),
+        (CreateExerciseRequest(routine="A", name="x", reps="r" * 51), "reps too long"),
+        (CreateExerciseRequest(routine="A", name="x", notes="n" * 301), "notes too long"),
+    ],
+)
+async def test_add_exercise_validation(req: CreateExerciseRequest, message: str) -> None:
+    repo = FakeRepo()
+    with pytest.raises(InvalidError, match=message):
+        await svc(repo).add_exercise(req)
+    assert repo.calls == []
+
+
+async def test_update_and_delete_exercise() -> None:
+    repo = FakeRepo(exercises=[exercise(4)])
+    updated = await svc(repo).update_exercise(
+        4, UpdateExerciseRequest(name="Prensa 45°", reps="4 x 8")
+    )
+    assert (updated.name, updated.reps, updated.notes) == ("Prensa 45°", "4 x 8", "")
+    await svc(repo).delete_exercise(4)
+    with pytest.raises(NotFoundError):
+        await svc(repo).update_exercise(9, UpdateExerciseRequest(name="x"))
+    with pytest.raises(InvalidError, match="name is required"):
+        await svc(repo).update_exercise(4, UpdateExerciseRequest())
+
+
+async def test_add_lift_defaults_to_today_and_rounds() -> None:
+    repo = FakeRepo(exercises=[exercise(4)])
+    await svc(repo).add_lift(4, CreateLiftRequest(weight_kg=Decimal("42.505")))
+    assert repo.calls == [("upsert_lift", 4, TODAY, Decimal("42.50"))]
+
+
+@pytest.mark.parametrize(
+    ("req", "message"),
+    [
+        (CreateLiftRequest(), "weight_kg is required"),
+        (CreateLiftRequest(weight_kg=Decimal(-1)), "weight_kg must be at least 0"),
+        (CreateLiftRequest(weight_kg=Decimal(1000)), "weight_kg must be at least 0"),
+        (CreateLiftRequest(weight_kg=Decimal(10), lifted_on="2026-12-04"), "cannot be in"),
+    ],
+)
+async def test_add_lift_validation(req: CreateLiftRequest, message: str) -> None:
+    repo = FakeRepo(exercises=[exercise(4)])
+    with pytest.raises(InvalidError, match=message):
+        await svc(repo).add_lift(4, req)
+    assert repo.calls == []
+
+
+async def test_exercise_routes() -> None:
+    repo = FakeRepo(exercises=[exercise(4)], lifts=[lift(7, 4, TODAY, "40")])
+    status, body = await call(repo, "GET", "/fitness")
+    assert status == 200
+    assert body["exercises"] == [
+        {
+            "id": 4,
+            "routine": "A",
+            "position": 4,
+            "name": "Prensa",
+            "reps": "3 x 12",
+            "notes": "",
+            "last_kg": "40",
+            "best_kg": "40",
+            "lifts": [{"id": 7, "exercise_id": 4, "lifted_on": "2026-12-03", "weight_kg": "40"}],
+        }
+    ]
+    assert await call(repo, "POST", "/fitness/exercises", '{"routine": "B", "name": "Goblet"}') == (
+        201,
+        {"id": 1, "routine": "B", "position": 1, "name": "Goblet", "reps": "", "notes": ""},
+    )
+    status, body = await call(repo, "PUT", "/fitness/exercises/4", '{"name": "Prensa"}')
+    assert (status, body["name"]) == (200, "Prensa")
+    assert await call(repo, "PUT", "/fitness/exercises/9", '{"name": "x"}') == (
+        404,
+        {"error": "not found"},
+    )
+    assert await call(repo, "POST", "/fitness/exercises/4/lifts", '{"weight_kg": 45}') == (
+        201,
+        {"id": 1, "exercise_id": 4, "lifted_on": "2026-12-03", "weight_kg": "45.00"},
+    )
+    assert (await call(repo, "POST", "/fitness/exercises/9/lifts", '{"weight_kg": 1}'))[0] == 404
+    assert (await call(repo, "POST", "/fitness/exercises/x/lifts", "{}"))[0] == 400
+    assert await call(repo, "DELETE", "/fitness/lifts/7") == (204, "")
+    assert (await call(repo, "DELETE", "/fitness/lifts/8"))[0] == 404
+    assert await call(repo, "DELETE", "/fitness/exercises/4") == (204, "")
+    assert (await call(repo, "DELETE", "/fitness/exercises/5"))[0] == 404

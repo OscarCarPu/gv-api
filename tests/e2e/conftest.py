@@ -80,7 +80,7 @@ def truncate_tables() -> None:
             await conn.execute(
                 "TRUNCATE projects, tasks, todos, time_entries,"
                 " task_dependencies, calendar_events,"
-                " weight_entries, workouts, fitness_settings CASCADE"
+                " weight_entries, workouts, fitness_settings, exercises, exercise_lifts CASCADE"
             )
         finally:
             await conn.close()

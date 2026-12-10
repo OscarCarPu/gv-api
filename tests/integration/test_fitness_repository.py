@@ -84,3 +84,42 @@ async def test_task_link_set_clear_and_cleared_by_task_delete(
         await conn.execute(text("DELETE FROM tasks WHERE id = :id"), {"id": task})
     assert await repo.get_task_id() is None
     assert [x.task_id for x in await repo.list_workouts() if x.id == w.id] == [None]
+
+
+async def test_exercises_append_per_routine_and_update(repo: FitnessRepository) -> None:
+    a1 = await repo.create_exercise("A", "Prensa", "3 x 12", "")
+    b1 = await repo.create_exercise("B", "Goblet", "3 x 10", "")
+    a2 = await repo.create_exercise("A", "Jalón", "3 x 10", "pecho arriba")
+    assert (a1.position, b1.position, a2.position) == (1, 1, 2)
+    assert [e.id for e in await repo.list_exercises()] == [a1.id, a2.id, b1.id]
+    updated = await repo.update_exercise(a2.id, "Jalón al pecho", "4 x 8", "")
+    assert (updated.name, updated.reps, updated.notes, updated.position) == (
+        "Jalón al pecho",
+        "4 x 8",
+        "",
+        2,
+    )
+    with pytest.raises(NotFoundError):
+        await repo.update_exercise(999, "x", "", "")
+
+
+async def test_lifts_upsert_by_day_and_go_with_their_exercise(repo: FitnessRepository) -> None:
+    ex = await repo.create_exercise("A", "Prensa", "3 x 12", "")
+    first = await repo.upsert_lift(ex.id, date(2026, 12, 2), Decimal(80))
+    again = await repo.upsert_lift(ex.id, date(2026, 12, 2), Decimal("82.5"))
+    await repo.upsert_lift(ex.id, date(2026, 12, 1), Decimal(75))
+    assert again.id == first.id
+    assert [(lf.lifted_on, lf.weight_kg) for lf in await repo.list_lifts()] == [
+        (date(2026, 12, 1), Decimal("75.00")),
+        (date(2026, 12, 2), Decimal("82.50")),
+    ]
+    with pytest.raises(NotFoundError):
+        await repo.upsert_lift(999, date(2026, 12, 1), Decimal(1))
+
+    await repo.delete_lift(first.id)
+    with pytest.raises(NotFoundError):
+        await repo.delete_lift(first.id)
+    await repo.delete_exercise(ex.id)
+    assert await repo.list_lifts() == []
+    with pytest.raises(NotFoundError):
+        await repo.delete_exercise(ex.id)

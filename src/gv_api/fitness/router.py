@@ -10,7 +10,14 @@ from gv_api.core.deps import service
 from gv_api.core.encoding import respond
 from gv_api.core.http import error, internal_error, parse_body, parse_id
 from gv_api.fitness.errors import InvalidError, NotFoundError
-from gv_api.fitness.schemas import CreateWeightRequest, CreateWorkoutRequest, UpdateSettingsRequest
+from gv_api.fitness.schemas import (
+    CreateExerciseRequest,
+    CreateLiftRequest,
+    CreateWeightRequest,
+    CreateWorkoutRequest,
+    UpdateExerciseRequest,
+    UpdateSettingsRequest,
+)
 from gv_api.fitness.service import FitnessService
 
 router = full_router()
@@ -67,3 +74,33 @@ async def get_settings(svc: Svc) -> Response:
 async def update_settings(request: Request, svc: Svc) -> Response:
     req = await parse_body(request, UpdateSettingsRequest, "invalid body")
     return await _answer(svc.update_settings(req), "Failed to update fitness settings")
+
+
+@router.post("/fitness/exercises")
+async def add_exercise(request: Request, svc: Svc) -> Response:
+    req = await parse_body(request, CreateExerciseRequest, "invalid body")
+    return await _answer(svc.add_exercise(req), "Failed to add exercise", 201)
+
+
+@router.put("/fitness/exercises/{id}")
+async def update_exercise(id: str, request: Request, svc: Svc) -> Response:
+    exercise_id = parse_id(id, "exercise")
+    req = await parse_body(request, UpdateExerciseRequest, "invalid body")
+    return await _answer(svc.update_exercise(exercise_id, req), "Failed to update exercise")
+
+
+@router.delete("/fitness/exercises/{id}")
+async def delete_exercise(id: str, svc: Svc) -> Response:
+    return await _answer(svc.delete_exercise(parse_id(id, "exercise")), "Failed to delete exercise")
+
+
+@router.post("/fitness/exercises/{id}/lifts")
+async def add_lift(id: str, request: Request, svc: Svc) -> Response:
+    exercise_id = parse_id(id, "exercise")
+    req = await parse_body(request, CreateLiftRequest, "invalid body")
+    return await _answer(svc.add_lift(exercise_id, req), "Failed to log lift", 201)
+
+
+@router.delete("/fitness/lifts/{id}")
+async def delete_lift(id: str, svc: Svc) -> Response:
+    return await _answer(svc.delete_lift(parse_id(id, "lift")), "Failed to delete lift")

@@ -9,6 +9,7 @@ from sqlalchemy import (
     Numeric,
     Table,
     Text,
+    UniqueConstraint,
     func,
     text,
 )
@@ -43,4 +44,34 @@ fitness_settings = Table(
     Column("id", Integer, primary_key=True, server_default=text("1")),
     Column("task_id", Integer, ForeignKey("tasks.id", ondelete="SET NULL")),
     CheckConstraint("id = 1"),
+)
+
+exercises = Table(
+    "exercises",
+    metadata,
+    Column("id", Integer, Identity(always=True), primary_key=True),
+    Column("routine", Text, nullable=False),
+    Column("position", Integer, nullable=False),
+    Column("name", Text, nullable=False),
+    Column("reps", Text, nullable=False, server_default=text("''")),
+    Column("notes", Text, nullable=False, server_default=text("''")),
+    Column("created_at", TIMESTAMP(timezone=True), nullable=False, server_default=func.now()),
+    CheckConstraint("routine IN ('A', 'B', 'C')"),
+)
+
+exercise_lifts = Table(
+    "exercise_lifts",
+    metadata,
+    Column("id", Integer, Identity(always=True), primary_key=True),
+    Column(
+        "exercise_id",
+        Integer,
+        ForeignKey("exercises.id", ondelete="CASCADE"),
+        nullable=False,
+    ),
+    Column("lifted_on", Date, nullable=False),
+    Column("weight_kg", Numeric(6, 2), nullable=False),
+    Column("created_at", TIMESTAMP(timezone=True), nullable=False, server_default=func.now()),
+    CheckConstraint("weight_kg >= 0"),
+    UniqueConstraint("exercise_id", "lifted_on"),
 )

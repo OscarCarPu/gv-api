@@ -61,7 +61,7 @@ async def revision(raw: asyncpg.Connection) -> str | None:
 async def test_fresh_database(new_db: NewDB) -> None:
     engine, raw = await new_db()
     await migrate(engine)
-    assert await revision(raw) == "0004_fitness"
+    assert await revision(raw) == "0005_exercises"
     assert await raw.fetchval("SELECT count(*) FROM outages WHERE kind = 'start'") == 1
 
 
@@ -70,7 +70,7 @@ async def test_up_to_date_database_runs_nothing(new_db: NewDB) -> None:
     await migrate(engine)
     await raw.execute("INSERT INTO projects (name) VALUES ('Read')")
     await migrate(engine)
-    assert await revision(raw) == "0004_fitness"
+    assert await revision(raw) == "0005_exercises"
     assert await raw.fetchval("SELECT count(*) FROM projects") == 1
     assert await raw.fetchval("SELECT count(*) FROM outages") == 1
 
@@ -88,9 +88,9 @@ async def test_populated_database_without_history_fails_untouched(new_db: NewDB)
 
 async def test_failing_migration_leaves_schema_untouched(new_db: NewDB, tmp_path: Path) -> None:
     shutil.copytree(REPO / "migrations", tmp_path / "migrations")
-    (tmp_path / "migrations" / "versions" / "0005_broken.py").write_text(
+    (tmp_path / "migrations" / "versions" / "0006_broken.py").write_text(
         "from alembic import op\n"
-        'revision = "0005_broken"\ndown_revision = "0004_fitness"\n'
+        'revision = "0006_broken"\ndown_revision = "0005_exercises"\n'
         "branch_labels = None\ndepends_on = None\n"
         'def upgrade() -> None:\n    op.execute("ALTER TABLE nope ADD COLUMN x int")\n'
         "def downgrade() -> None:\n    pass\n"
