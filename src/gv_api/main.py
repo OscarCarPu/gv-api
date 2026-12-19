@@ -20,6 +20,7 @@ from gv_api import (
     failover,
     finance,
     fitness,
+    mcp,
     plan,
     printers,
     rutas,
@@ -52,7 +53,9 @@ class Container:
 
 def build(cfg: Config, alerts: TelegramHandler | None = None) -> FastAPI:
     container = Container(cfg=cfg, engine=create_engine(cfg.database_url))
-    container.provide(auth.AuthService(cfg))
+    auth_service = auth.AuthService(cfg)
+    container.provide(auth_service)
+    mcp_endpoint = mcp.Endpoint(cfg, auth_service, container.engine)
     task_service = tasks.TasksService(tasks.TasksRepository(container.engine), cfg.location)
     plan_service = plan.PlanService(
         plan.PlanRepository(container.engine), task_service, cfg.location
@@ -110,7 +113,8 @@ def build(cfg: Config, alerts: TelegramHandler | None = None) -> FastAPI:
                 raise
         container.workers.start()
         try:
-            yield
+            async with mcp_endpoint.run():
+                yield
         finally:
             log.info("shutting down server")
             await container.workers.stop()
@@ -121,28 +125,31 @@ def build(cfg: Config, alerts: TelegramHandler | None = None) -> FastAPI:
             if alerts is not None:
                 await alerts.flush_batch()
 
+    routers = [
+        auth.router,
+        tasks.router,
+        plan.router,
+        capacity.router,
+        calendar.router,
+        finance.router,
+        fitness.router,
+        rutas.router,
+        printers.router,
+        printers.public_router,
+        uptime.router,
+        backup.router,
+        mcp.router,
+        *([failover.router, failover.report_router] if ctl is not None else []),
+    ]
     app = create_app(
         cfg,
         ping=lambda: ping(container.engine),
-        routers=[
-            auth.router,
-            tasks.router,
-            plan.router,
-            capacity.router,
-            calendar.router,
-            finance.router,
-            fitness.router,
-            rutas.router,
-            printers.router,
-            printers.public_router,
-            uptime.router,
-            backup.router,
-            *([failover.router, failover.report_router] if ctl is not None else []),
-        ],
+        routers=routers,
         lifespan=lifespan,
         middleware=[(failover.HoldLock, {"controller": ctl})] if ctl is not None else [],
     )
     app.state.container = container
+    mcp_endpoint.attach(app, routers)
     return app
 
 
