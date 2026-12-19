@@ -46,6 +46,7 @@ class Config(BaseSettings):
     )
     failover_side: Annotated[str, BeforeValidator(lambda v: str(v).strip().lower())] = "home"
     failover_token: str = ""
+    public_url: str = ""
 
     printer_rtsp_url: str = "rtsp://192.168.1.211/live"
     prusalink_host: Annotated[str, BeforeValidator(lambda v: str(v).rstrip("/"))] = ""
