@@ -28,14 +28,15 @@ Habits with a daily, weekly or monthly target, and their streaks. The rules are 
   ```json
   [{
     "id": 1, "name": "Weight", "description": null, "frequency": "weekly",
-    "target_min": 1, "target_max": null, "source": "weight",
-    "log_value": null, "period_value": 1, "current_streak": 4, "longest_streak": 9,
-    "weight": { "last_kg": "70.00", "measured_on": "2026-12-28", "goal_kg": "65.00" }
+    "target_min": null, "target_max": 72, "source": "weight",
+    "log_value": null, "period_value": 70, "current_streak": 4, "longest_streak": 9,
+    "weight": { "last_kg": "70.00", "measured_on": "2026-12-28" }
   }]
   ```
 - **Notes:**
   - `log_value` is what was logged on `date` (`null` if nothing); `period_value` is the total of
-    the day, week or month `date` falls in.
+    the day, week or month `date` falls in. For `weight` they are kilos: the weigh-in of `date`,
+    and the last one up to it (`0` before the first).
   - Streaks are always as of today, whatever `date` is.
   - `weight` is `null` unless `source` is `weight`; it holds the last weigh-in up to `date`.
 - **Errors:** `400 date must be YYYY-MM-DD`.
@@ -45,10 +46,12 @@ Habits with a daily, weekly or monthly target, and their streaks. The rules are 
 - **Method:** `POST`
 - **Endpoint:** `/habits/log`
 - **Body:** `{ "habit_id": 3, "date": "2026-12-31", "value": 2 }`. The value is absolute and
-  replaces the one of that day.
+  replaces the one of that day. A habit linked in fitness writes there: `value` is the kilos of
+  that day's weigh-in, or its number of sessions (extra ones are added, the newest removed).
 - **Success:** `204 No Content`.
-- **Errors:** `400` — `date must be YYYY-MM-DD`, `value must be >= 0`, `this habit is logged in
-  fitness` (its `source` is not `manual`). `404 habit not found`.
+- **Errors:** `400` — `date must be YYYY-MM-DD`, `value must be >= 0`. For a linked habit also
+  `weight_kg must be between 20 and 400`, `sessions must be a whole number up to 10`, and
+  `measured_on` or `done_on cannot be in the future`. `404 habit not found`.
 
 ## Create
 

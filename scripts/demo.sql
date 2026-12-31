@@ -11,7 +11,7 @@ TRUNCATE budgets, plan_blocks, recurring_commitment_skips, recurring_commitments
 -- HABITS
 -- =============================================================================
 INSERT INTO habits (name, description, frequency, target_min, target_max, created_at) VALUES
-    ('Weight', NULL, 'weekly', 1, NULL, NOW() - INTERVAL '60 days'),               -- id=1
+    ('Weight', NULL, 'weekly', NULL, 72, NOW() - INTERVAL '60 days'),               -- id=1
     ('Gym', NULL, 'weekly', 3, NULL, NOW() - INTERVAL '60 days'),                  -- id=2
     ('Teeth', 'Morning and night', 'daily', 2, NULL, NOW() - INTERVAL '60 days'),  -- id=3
     ('Smoking', 'None at all', 'daily', NULL, 0, NOW() - INTERVAL '60 days'),      -- id=4

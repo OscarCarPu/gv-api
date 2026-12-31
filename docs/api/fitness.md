@@ -1,10 +1,10 @@
 # Fitness
 
-Weight loss tracking: a weight log, a log of workout sessions (routines A, B and C), the task
-sessions are linked to, the [habits](habits.md) that follow sessions and weigh-ins, the
-exercises of each routine with the weight lifted on each, and the stats the web page shows. A
-routine's exercises live here (migration `0005_exercises` seeds the gym plan); the rest of its
-content (session structure, cardio, stretches) is static in gv-web.
+Weight loss tracking: a weight log, a log of workout sessions, the task sessions are linked to,
+the [habits](habits.md) that follow sessions and weigh-ins, the exercises of each routine (A, B
+and C) with the weight lifted on each, and the stats the web page shows. A routine's exercises
+live here (migration `0005_exercises` seeds the gym plan); the rest of its content (session
+structure, cardio, stretches) is static in gv-web.
 
 **Auth:** full token only.
 
@@ -26,9 +26,7 @@ service's zone (`TZ`); weeks start on Monday.
 |-----------|-----------------|----------------------------------------------------------|
 | `id`      | integer         | Server-assigned.                                         |
 | `done_on` | string          | `YYYY-MM-DD`.                                            |
-| `routine` | string          | `A`, `B` or `C`.                                         |
 | `task_id` | integer \| null | The linked task when the session was logged. Deleting the task sets it to null. |
-| `comment` | string          | Up to 500 chars, defaults to `""`.                       |
 
 ### Exercise
 
@@ -74,12 +72,11 @@ service's zone (`TZ`); weeks start on Monday.
     },
     "workouts": {
       "total": 27, "this_week": 1, "this_month": 1,
-      "by_routine": { "A": 9, "B": 9, "C": 9 },
-      "next_routine": "B", "compliance_pct": "91.7", "streak_weeks": 2
+      "compliance_pct": "91.7", "streak_weeks": 2
     },
     "weeks": [{ "week_start": "2026-11-30", "done": 1, "target": 3 }],
     "weights": [{ "id": 1, "measured_on": "2026-09-14", "weight_kg": "78.40" }],
-    "log": [{ "id": 27, "done_on": "2026-12-01", "routine": "A", "task_id": 12, "comment": "" }],
+    "log": [{ "id": 27, "done_on": "2026-12-01", "task_id": 12 }],
     "exercises": [{
       "id": 1, "routine": "A", "position": 1, "name": "Prensa de piernas", "reps": "3 × 12",
       "notes": "…", "last_kg": "80.00", "best_kg": "80.00",
@@ -93,7 +90,6 @@ service's zone (`TZ`); weeks start on Monday.
     without entries. `lost_kg` is negative after a gain; `remaining_kg` never goes below 0.
   - `progress_pct` is how far `current_kg` has come from `start_kg` to the goal, clamped to
     0–100; `null` when the start is already at or below the goal.
-  - `next_routine` follows the latest session in the rotation A → B → C → A (`A` without any).
   - `weeks` is the last 12 weeks, the running one last. `compliance_pct` counts each of the
     last 4 complete weeks up to the target (a fourth session does not make up for a missed
     week). `streak_weeks` counts consecutive complete weeks that met the target; the running
@@ -121,11 +117,9 @@ service's zone (`TZ`); weeks start on Monday.
 
 - **Method:** `POST`
 - **Endpoint:** `/fitness/workouts`
-- **Body:** `{ "done_on": "2026-12-02", "routine": "A", "comment": "" }`. `done_on` defaults
-  to today. The session takes the currently linked task; nothing else is done to the task.
+- **Body:** `{ "done_on": "2026-12-02" }`. `done_on` defaults to today. The session takes the currently linked task; nothing else is done to the task.
 - **Success:** `201 Created` with the workout.
-- **Errors:** `400` — `routine must be A, B or C`, `comment too long`,
-  `done_on must be YYYY-MM-DD`, `done_on cannot be in the future`.
+- **Errors:** `400` — `done_on must be YYYY-MM-DD`, `done_on cannot be in the future`.
 
 ## Delete workout
 
@@ -139,8 +133,9 @@ service's zone (`TZ`); weeks start on Monday.
   "weight_habit": LinkedHabit | null }`, a linked habit being `{ "id", "name" }`.
 - `PUT /fitness/settings` with any of `task_id`, `workout_habit_id` and `weight_habit_id`: an id
   links, `null` unlinks, a field left out keeps its link. Answers like `GET`.
-  - Sessions already logged keep the task they were logged with. A linked habit counts every
-    session or weigh-in, those from before the link included.
+  - Sessions already logged keep the task they were logged with. A linked habit follows every
+    session or weigh-in, those from before the link included, and [logging it](habits.md#log-a-value)
+    writes here.
   - Deleting the task or habit clears its link.
 - **Errors:** `400` — `task not found`, `habit not found`, `a habit cannot follow both workouts
   and weight`.

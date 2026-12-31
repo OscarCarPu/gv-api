@@ -13,9 +13,7 @@ class WeightEntry(ApiModel):
 class Workout(ApiModel):
     id: int
     done_on: Day
-    routine: str
     task_id: int | None = None
-    comment: str
 
 
 class LinkedTask(ApiModel):
@@ -59,8 +57,6 @@ class WorkoutStats(ApiModel):
     total: int
     this_week: int
     this_month: int
-    by_routine: dict[str, int]
-    next_routine: str
     compliance_pct: Money
     streak_weeks: int
 
@@ -105,8 +101,6 @@ class CreateWeightRequest(Body):
 
 class CreateWorkoutRequest(Body):
     done_on: str = ""  # YYYY-MM-DD, today when empty
-    routine: str = ""
-    comment: str = ""
 
 
 class UpdateSettingsRequest(Body):

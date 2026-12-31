@@ -22,7 +22,6 @@ class HabitLog(ApiModel):
 class HabitWeight(ApiModel):
     last_kg: Money | None = None
     measured_on: Day | None = None
-    goal_kg: Money
 
 
 class HabitWithLog(ApiModel):

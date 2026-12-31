@@ -31,11 +31,8 @@ workouts = Table(
     metadata,
     Column("id", Integer, Identity(always=True), primary_key=True),
     Column("done_on", Date, nullable=False, index=True),
-    Column("routine", Text, nullable=False),
     Column("task_id", Integer, ForeignKey("tasks.id", ondelete="SET NULL")),
-    Column("comment", Text, nullable=False, server_default=text("''")),
     Column("created_at", TIMESTAMP(timezone=True), nullable=False, server_default=func.now()),
-    CheckConstraint("routine IN ('A', 'B', 'C')"),
 )
 
 fitness_settings = Table(
