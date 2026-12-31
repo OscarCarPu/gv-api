@@ -1,9 +1,10 @@
 # Fitness
 
 Weight loss tracking: a weight log, a log of workout sessions (routines A, B and C), the task
-sessions are linked to, the exercises of each routine with the weight lifted on each, and the
-stats the web page shows. A routine's exercises live here (migration `0005_exercises` seeds the
-gym plan); the rest of its content (session structure, cardio, stretches) is static in gv-web.
+sessions are linked to, the [habits](habits.md) that follow sessions and weigh-ins, the
+exercises of each routine with the weight lifted on each, and the stats the web page shows. A
+routine's exercises live here (migration `0005_exercises` seeds the gym plan); the rest of its
+content (session structure, cardio, stretches) is static in gv-web.
 
 **Auth:** full token only.
 
@@ -64,6 +65,8 @@ service's zone (`TZ`); weeks start on Monday.
   {
     "weekly_target": 3,
     "task": { "id": 12, "name": "Exercise", "task_type": "continuous", "project_name": "Health" },
+    "workout_habit": { "id": 2, "name": "Gym" },
+    "weight_habit": { "id": 1, "name": "Weight" },
     "weight": {
       "goal_kg": "65.00",
       "start_kg": "78.40", "current_kg": "75.00", "lowest_kg": "74.70",
@@ -95,7 +98,7 @@ service's zone (`TZ`); weeks start on Monday.
     last 4 complete weeks up to the target (a fourth session does not make up for a missed
     week). `streak_weeks` counts consecutive complete weeks that met the target; the running
     week adds one once met and never breaks the streak.
-  - `task` is `null` when none is linked.
+  - `task`, `workout_habit` and `weight_habit` are `null` when none is linked.
   - `exercises` ordered by routine, then position.
 
 ## Log weight
@@ -132,10 +135,15 @@ service's zone (`TZ`); weeks start on Monday.
 
 ## Settings
 
-- `GET /fitness/settings` → `200 { "task": LinkedTask | null }`
-- `PUT /fitness/settings` with `{ "task_id": 12 }` links a task, `{ "task_id": null }` unlinks.
-  Answers like `GET`. `400 task not found` for an unknown task. Sessions already logged keep
-  the task they were logged with.
+- `GET /fitness/settings` → `200 { "task": LinkedTask | null, "workout_habit": LinkedHabit | null,
+  "weight_habit": LinkedHabit | null }`, a linked habit being `{ "id", "name" }`.
+- `PUT /fitness/settings` with any of `task_id`, `workout_habit_id` and `weight_habit_id`: an id
+  links, `null` unlinks, a field left out keeps its link. Answers like `GET`.
+  - Sessions already logged keep the task they were logged with. A linked habit counts every
+    session or weigh-in, those from before the link included.
+  - Deleting the task or habit clears its link.
+- **Errors:** `400` — `task not found`, `habit not found`, `a habit cannot follow both workouts
+  and weight`.
 
 ## Exercises
 

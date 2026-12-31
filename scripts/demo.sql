@@ -5,7 +5,29 @@
 -- CLEAN SLATE
 -- =============================================================================
 -- Delete in dependency order (children before parents)
-TRUNCATE budgets, plan_blocks, recurring_commitment_skips, recurring_commitments, time_entries, todos, task_dependencies, tasks, projects, transactions, accounts, categories RESTART IDENTITY CASCADE;
+TRUNCATE budgets, plan_blocks, recurring_commitment_skips, recurring_commitments, time_entries, todos, task_dependencies, tasks, projects, habit_logs, habits, transactions, accounts, categories RESTART IDENTITY CASCADE;
+
+-- =============================================================================
+-- HABITS
+-- =============================================================================
+INSERT INTO habits (name, description, frequency, target_min, target_max, created_at) VALUES
+    ('Weight', NULL, 'weekly', 1, NULL, NOW() - INTERVAL '60 days'),               -- id=1
+    ('Gym', NULL, 'weekly', 3, NULL, NOW() - INTERVAL '60 days'),                  -- id=2
+    ('Teeth', 'Morning and night', 'daily', 2, NULL, NOW() - INTERVAL '60 days'),  -- id=3
+    ('Smoking', 'None at all', 'daily', NULL, 0, NOW() - INTERVAL '60 days'),      -- id=4
+    ('Reading', 'Hours', 'weekly', 3, 10, NOW() - INTERVAL '60 days'),             -- id=5
+    ('Running', 'Kilometres', 'monthly', NULL, NULL, NOW() - INTERVAL '60 days');  -- id=6
+
+INSERT INTO fitness_settings (id, workout_habit_id, weight_habit_id) VALUES (1, 2, 1);
+
+INSERT INTO habit_logs (habit_id, log_date, value)
+SELECT 3, CURRENT_DATE - d, CASE WHEN d % 9 = 8 THEN 1 ELSE 2 END FROM generate_series(0, 60) d
+UNION ALL
+SELECT 4, CURRENT_DATE - d, 1 FROM unnest(ARRAY[12, 31, 33]) d
+UNION ALL
+SELECT 5, CURRENT_DATE - d, 1.5 FROM generate_series(0, 60, 2) d
+UNION ALL
+SELECT 6, CURRENT_DATE - d, 5 + d % 4 FROM generate_series(1, 60, 5) d;
 
 -- =============================================================================
 -- PROJECTS

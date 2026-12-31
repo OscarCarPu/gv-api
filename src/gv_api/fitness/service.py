@@ -1,10 +1,11 @@
+from collections.abc import Mapping
 from datetime import date, timedelta
 from decimal import Decimal
 from typing import Protocol
 from zoneinfo import ZoneInfo
 
 from gv_api.core.dates import Clock, parse_day, today_in, utcnow
-from gv_api.fitness.errors import InvalidError
+from gv_api.fitness.errors import InvalidError, NotFoundError
 from gv_api.fitness.schemas import (
     CreateExerciseRequest,
     CreateLiftRequest,
@@ -13,6 +14,7 @@ from gv_api.fitness.schemas import (
     Exercise,
     ExerciseInfo,
     Lift,
+    LinkedHabits,
     LinkedTask,
     Overview,
     Settings,
@@ -50,7 +52,8 @@ class Repository(Protocol):
     ) -> Workout: ...
     async def delete_workout(self, id: int) -> None: ...
     async def get_task_id(self) -> int | None: ...
-    async def set_task_id(self, task_id: int | None) -> None: ...
+    async def get_linked_habits(self) -> LinkedHabits: ...
+    async def set_links(self, links: Mapping[str, int | None]) -> None: ...
     async def list_exercises(self) -> list[ExerciseInfo]: ...
     async def create_exercise(
         self, routine: str, name: str, reps: str, notes: str
@@ -214,9 +217,12 @@ class FitnessService:
         entries = await self._repo.list_weights()
         log = await self._repo.list_workouts()
         series = weeks(log, today)
+        linked = await self._repo.get_linked_habits()
         return Overview(
             weekly_target=WEEKLY_TARGET,
             task=await self._linked_task(),
+            workout_habit=linked.workout_habit,
+            weight_habit=linked.weight_habit,
             weight=weight_stats(entries),
             workouts=workout_stats(log, series, today),
             weeks=series,
@@ -224,6 +230,12 @@ class FitnessService:
             log=log,
             exercises=with_lifts(await self._repo.list_exercises(), await self._repo.list_lifts()),
         )
+
+    async def weights(self) -> list[WeightEntry]:
+        return await self._repo.list_weights()
+
+    async def workouts(self) -> list[Workout]:
+        return await self._repo.list_workouts()
 
     async def add_weight(self, req: CreateWeightRequest) -> WeightEntry:
         if req.weight_kg is None:
@@ -251,7 +263,12 @@ class FitnessService:
         await self._repo.delete_workout(id)
 
     async def settings(self) -> Settings:
-        return Settings(task=await self._linked_task())
+        linked = await self._repo.get_linked_habits()
+        return Settings(
+            task=await self._linked_task(),
+            workout_habit=linked.workout_habit,
+            weight_habit=linked.weight_habit,
+        )
 
     async def update_settings(self, req: UpdateSettingsRequest) -> Settings:
         if req.task_id is not None:
@@ -259,7 +276,19 @@ class FitnessService:
                 await self._tasks.get_task(req.task_id)
             except TaskNotFoundError:
                 raise InvalidError("task not found") from None
-        await self._repo.set_task_id(req.task_id)
+        links = req.model_dump(exclude_unset=True)
+        if not links:
+            return await self.settings()
+        linked = await self._repo.get_linked_habits()
+        workout = linked.workout_habit.id if linked.workout_habit else None
+        weight = linked.weight_habit.id if linked.weight_habit else None
+        workout = links.get("workout_habit_id", workout)
+        if workout is not None and workout == links.get("weight_habit_id", weight):
+            raise InvalidError("a habit cannot follow both workouts and weight")
+        try:
+            await self._repo.set_links(links)
+        except NotFoundError:
+            raise InvalidError("habit not found") from None
         return await self.settings()
 
     async def add_exercise(self, req: CreateExerciseRequest) -> ExerciseInfo:
