@@ -3,7 +3,7 @@
 ## Overview
 
 **gv-api** is a single-user REST API in Python that centralises personal data:
-tasks (projects/tasks/todos/time entries), day planning, finance, fitness,
+tasks (projects/tasks/todos/time entries), day planning, finance, fitness, habits,
 route marks, calendar events, 3D printers, backups and the uptime of the home lab.
 
 ## Tech Stack
@@ -45,7 +45,7 @@ gv-api/
   docs/                      # api/, business_logic/, data_models/
 ```
 
-Domains: `auth`, `tasks`, `plan`, `capacity`, `finance`, `fitness`, `calendar`, `rutas`,
+Domains: `auth`, `tasks`, `plan`, `capacity`, `finance`, `fitness`, `habits`, `calendar`, `rutas`,
 `printers`, `uptime`, `backup`, `failover`, `restore`, `report`.
 
 `capacity` has no table: daily free hours come from `DAILY_CAPACITY_HOURS`, and busy hours
@@ -75,9 +75,9 @@ setter after construction.
 ### Database access
 
 Each domain declares its tables in `tables.py` on one shared `MetaData`. Queries are Core
-expressions, with `text()` and bound parameters where SQL is clearer (recursive CTEs, the
-streak function). `engine.connect()` runs in autocommit for reads and single-statement
-writes; `engine.begin()` is a transaction for several statements that must apply together.
+expressions, with `text()` and bound parameters where SQL is clearer (recursive CTEs).
+`engine.connect()` runs in autocommit for reads and single-statement writes; `engine.begin()` is
+a transaction for several statements that must apply together.
 
 ### Concurrency
 

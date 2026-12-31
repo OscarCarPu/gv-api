@@ -10,6 +10,8 @@ from sqlalchemy.ext.asyncio import AsyncEngine
 
 from gv_api.fitness import FitnessRepository
 from gv_api.fitness.errors import NotFoundError
+from gv_api.fitness.schemas import LinkedHabit, LinkedHabits
+from gv_api.habits import HabitsRepository
 
 
 @pytest.fixture
@@ -73,17 +75,43 @@ async def test_task_link_set_clear_and_cleared_by_task_delete(
 ) -> None:
     assert await repo.get_task_id() is None
     task = await make_task(db)
-    await repo.set_task_id(task)
+    await repo.set_links({"task_id": task})
     assert await repo.get_task_id() == task
-    await repo.set_task_id(None)
+    await repo.set_links({"task_id": None})
     assert await repo.get_task_id() is None
 
-    await repo.set_task_id(task)
+    await repo.set_links({"task_id": task})
     w = await repo.create_workout(date(2026, 12, 1), "A", task, "")
     async with db.begin() as conn:
         await conn.execute(text("DELETE FROM tasks WHERE id = :id"), {"id": task})
     assert await repo.get_task_id() is None
     assert [x.task_id for x in await repo.list_workouts() if x.id == w.id] == [None]
+
+
+async def test_habit_links_are_independent_and_cleared_by_habit_delete(
+    repo: FitnessRepository, db: AsyncEngine
+) -> None:
+    assert await repo.get_linked_habits() == LinkedHabits()
+    task = await make_task(db)
+    habits = HabitsRepository(db)
+    gym = LinkedHabit(id=(await habits.create_habit("Gym", None, "weekly", 3, None)).id, name="Gym")
+    kg = LinkedHabit(id=(await habits.create_habit("Kg", None, "weekly", 1, None)).id, name="Kg")
+
+    await repo.set_links({"task_id": task})
+    await repo.set_links({"weight_habit_id": kg.id})
+    assert await repo.get_linked_habits() == LinkedHabits(weight_habit=kg)
+    await repo.set_links({"workout_habit_id": gym.id})
+    assert await repo.get_linked_habits() == LinkedHabits(workout_habit=gym, weight_habit=kg)
+    assert await repo.get_task_id() == task
+
+    with pytest.raises(NotFoundError):
+        await repo.set_links({"workout_habit_id": 999999})
+    with pytest.raises(NotFoundError):
+        await repo.set_links({"workout_habit_id": kg.id})
+    assert await repo.get_linked_habits() == LinkedHabits(workout_habit=gym, weight_habit=kg)
+
+    await habits.delete_habit(gym.id)
+    assert await repo.get_linked_habits() == LinkedHabits(weight_habit=kg)
 
 
 async def test_exercises_append_per_routine_and_update(repo: FitnessRepository) -> None:

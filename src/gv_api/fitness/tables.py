@@ -43,7 +43,10 @@ fitness_settings = Table(
     metadata,
     Column("id", Integer, primary_key=True, server_default=text("1")),
     Column("task_id", Integer, ForeignKey("tasks.id", ondelete="SET NULL")),
+    Column("workout_habit_id", Integer, ForeignKey("habits.id", ondelete="SET NULL")),
+    Column("weight_habit_id", Integer, ForeignKey("habits.id", ondelete="SET NULL")),
     CheckConstraint("id = 1"),
+    CheckConstraint("workout_habit_id <> weight_habit_id", name="fitness_settings_habits_differ"),
 )
 
 exercises = Table(

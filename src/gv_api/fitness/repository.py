@@ -1,3 +1,4 @@
+from collections.abc import Mapping
 from datetime import date
 from decimal import Decimal
 
@@ -7,11 +8,19 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncEngine
 
 from gv_api.fitness.errors import NotFoundError
-from gv_api.fitness.schemas import ExerciseInfo, Lift, WeightEntry, Workout
+from gv_api.fitness.schemas import (
+    ExerciseInfo,
+    Lift,
+    LinkedHabit,
+    LinkedHabits,
+    WeightEntry,
+    Workout,
+)
 from gv_api.fitness.tables import exercise_lifts as lifts
 from gv_api.fitness.tables import exercises, workouts
 from gv_api.fitness.tables import fitness_settings as settings
 from gv_api.fitness.tables import weight_entries as weights
+from gv_api.habits.tables import habits
 
 _WEIGHT = (weights.c.id, weights.c.measured_on, weights.c.weight_kg)
 _WORKOUT = (
@@ -90,14 +99,31 @@ class FitnessRepository:
         async with self._engine.connect() as conn:
             return (await conn.execute(select(settings.c.task_id))).scalar_one_or_none()
 
-    async def set_task_id(self, task_id: int | None) -> None:
+    async def get_linked_habits(self) -> LinkedHabits:
+        links = (settings.c.workout_habit_id, settings.c.weight_habit_id)
+        stmt = select(habits.c.id, habits.c.name, *links).join(settings, habits.c.id.in_(links))
+        async with self._engine.connect() as conn:
+            rows = (await conn.execute(stmt)).all()
+        found = LinkedHabits()
+        for r in rows:
+            habit = LinkedHabit(id=r.id, name=r.name)
+            if r.id == r.workout_habit_id:
+                found.workout_habit = habit
+            else:
+                found.weight_habit = habit
+        return found
+
+    async def set_links(self, links: Mapping[str, int | None]) -> None:
         stmt = (
             insert(settings)
-            .values(id=1, task_id=task_id)
-            .on_conflict_do_update(index_elements=[settings.c.id], set_={"task_id": task_id})
+            .values(id=1, **links)
+            .on_conflict_do_update(index_elements=[settings.c.id], set_=links)
         )
-        async with self._engine.begin() as conn:
-            await conn.execute(stmt)
+        try:
+            async with self._engine.begin() as conn:
+                await conn.execute(stmt)
+        except IntegrityError:
+            raise NotFoundError from None
 
     async def list_exercises(self) -> list[ExerciseInfo]:
         stmt = select(*_EXERCISE).order_by(

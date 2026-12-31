@@ -1,5 +1,6 @@
 """FitnessService and the fitness router, over hand-written fakes."""
 
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
@@ -23,6 +24,8 @@ from gv_api.fitness.schemas import (
     CreateWorkoutRequest,
     ExerciseInfo,
     Lift,
+    LinkedHabit,
+    LinkedHabits,
     UpdateExerciseRequest,
     UpdateSettingsRequest,
     WeightEntry,
@@ -72,6 +75,8 @@ class FakeRepo:
     weights: list[WeightEntry] = field(default_factory=list)
     log: list[Workout] = field(default_factory=list)
     task_id: int | None = None
+    habits: dict[int, str] = field(default_factory=dict)
+    linked: dict[str, int | None] = field(default_factory=dict)
     exercises: list[ExerciseInfo] = field(default_factory=list)
     lifts: list[Lift] = field(default_factory=list)
     calls: list[tuple[object, ...]] = field(default_factory=list)
@@ -113,9 +118,24 @@ class FakeRepo:
     async def get_task_id(self) -> int | None:
         return self.task_id
 
-    async def set_task_id(self, task_id: int | None) -> None:
-        self._call("set_task_id", task_id)
-        self.task_id = task_id
+    async def get_linked_habits(self) -> LinkedHabits:
+        def habit(field: str) -> LinkedHabit | None:
+            id = self.linked.get(field)
+            return None if id is None else LinkedHabit(id=id, name=self.habits[id])
+
+        return LinkedHabits(
+            workout_habit=habit("workout_habit_id"), weight_habit=habit("weight_habit_id")
+        )
+
+    async def set_links(self, links: Mapping[str, int | None]) -> None:
+        self._call("set_links", dict(links))
+        for name, id in links.items():
+            if name == "task_id":
+                self.task_id = id
+            elif id is None or id in self.habits:
+                self.linked[name] = id
+            else:
+                raise NotFoundError
 
     async def list_exercises(self) -> list[ExerciseInfo]:
         return list(self.exercises)
@@ -337,7 +357,7 @@ async def test_update_settings() -> None:
     assert s.task is not None and s.task.id == 7
     s = await svc(repo, FakeTasks(7)).update_settings(UpdateSettingsRequest(task_id=None))
     assert s.task is None
-    assert repo.calls == [("set_task_id", 7), ("set_task_id", None)]
+    assert repo.calls == [("set_links", {"task_id": 7}), ("set_links", {"task_id": None})]
 
 
 async def test_update_settings_rejects_an_unknown_task() -> None:
@@ -345,6 +365,47 @@ async def test_update_settings_rejects_an_unknown_task() -> None:
     with pytest.raises(InvalidError, match="task not found"):
         await svc(repo).update_settings(UpdateSettingsRequest(task_id=9))
     assert repo.calls == []
+
+
+async def test_each_link_changes_on_its_own() -> None:
+    repo = FakeRepo(habits={1: "Gym", 2: "Weight"})
+    s = await svc(repo, FakeTasks(7)).update_settings(UpdateSettingsRequest(task_id=7))
+    s = await svc(repo, FakeTasks(7)).update_settings(UpdateSettingsRequest(workout_habit_id=1))
+    s = await svc(repo, FakeTasks(7)).update_settings(UpdateSettingsRequest(weight_habit_id=2))
+    assert s.task is not None and s.task.id == 7
+    assert (s.workout_habit, s.weight_habit) == (
+        LinkedHabit(id=1, name="Gym"),
+        LinkedHabit(id=2, name="Weight"),
+    )
+    assert await svc(repo, FakeTasks(7)).update_settings(UpdateSettingsRequest()) == s
+    o = await svc(repo, FakeTasks(7)).overview()
+    assert (o.workout_habit, o.weight_habit) == (s.workout_habit, s.weight_habit)
+    s = await svc(repo, FakeTasks(7)).update_settings(UpdateSettingsRequest(workout_habit_id=None))
+    assert s.task is not None
+    assert (s.workout_habit, s.weight_habit) == (None, LinkedHabit(id=2, name="Weight"))
+
+
+async def test_links_can_be_swapped_but_not_shared() -> None:
+    repo = FakeRepo(
+        habits={1: "Gym", 2: "Weight"}, linked={"workout_habit_id": 1, "weight_habit_id": 2}
+    )
+    for req in (
+        UpdateSettingsRequest(workout_habit_id=2),
+        UpdateSettingsRequest(weight_habit_id=1),
+        UpdateSettingsRequest(workout_habit_id=3, weight_habit_id=3),
+    ):
+        with pytest.raises(InvalidError, match="a habit cannot follow both workouts and weight"):
+            await svc(repo).update_settings(req)
+    assert repo.calls == []
+    s = await svc(repo).update_settings(
+        UpdateSettingsRequest(workout_habit_id=2, weight_habit_id=1)
+    )
+    assert s.workout_habit is not None and s.workout_habit.id == 2
+
+
+async def test_update_settings_rejects_an_unknown_habit() -> None:
+    with pytest.raises(InvalidError, match="habit not found"):
+        await svc(FakeRepo()).update_settings(UpdateSettingsRequest(weight_habit_id=9))
 
 
 # Router
@@ -454,11 +515,12 @@ async def test_delete(path: str, expected: tuple[int, Any]) -> None:
 async def test_settings_round_trip() -> None:
     repo = FakeRepo()
     tasks = FakeTasks(7)
-    assert await call(repo, "GET", "/fitness/settings", tasks=tasks) == (200, {"task": None})
+    empty = {"task": None, "workout_habit": None, "weight_habit": None}
+    assert await call(repo, "GET", "/fitness/settings", tasks=tasks) == (200, empty)
     status, body = await call(repo, "PUT", "/fitness/settings", '{"task_id": 7}', tasks=tasks)
     assert (status, body["task"]["name"]) == (200, "Exercise")
     status, body = await call(repo, "PUT", "/fitness/settings", '{"task_id": null}', tasks=tasks)
-    assert (status, body) == (200, {"task": None})
+    assert (status, body) == (200, empty)
     assert await call(repo, "PUT", "/fitness/settings", '{"task_id": 8}', tasks=tasks) == (
         400,
         {"error": "task not found"},

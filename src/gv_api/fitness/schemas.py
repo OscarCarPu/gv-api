@@ -25,7 +25,17 @@ class LinkedTask(ApiModel):
     project_name: str | None = None
 
 
-class Settings(ApiModel):
+class LinkedHabit(ApiModel):
+    id: int
+    name: str
+
+
+class LinkedHabits(ApiModel):
+    workout_habit: LinkedHabit | None = None
+    weight_habit: LinkedHabit | None = None
+
+
+class Settings(LinkedHabits):
     task: LinkedTask | None = None
 
 
@@ -77,7 +87,7 @@ class Exercise(ExerciseInfo):
     lifts: list[Lift]
 
 
-class Overview(ApiModel):
+class Overview(LinkedHabits):
     weekly_target: int
     task: LinkedTask | None = None
     weight: WeightStats
@@ -100,7 +110,10 @@ class CreateWorkoutRequest(Body):
 
 
 class UpdateSettingsRequest(Body):
-    task_id: Int32 | None = None  # null unlinks
+    # null unlinks; a field left out keeps its link.
+    task_id: Int32 | None = None
+    workout_habit_id: Int32 | None = None
+    weight_habit_id: Int32 | None = None
 
 
 class CreateExerciseRequest(Body):
