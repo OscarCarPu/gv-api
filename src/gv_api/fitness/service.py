@@ -34,7 +34,7 @@ WEEKS_SHOWN = 12
 COMPLIANCE_WEEKS = 4
 ROUTINES = ("A", "B", "C")
 MIN_KG, MAX_KG = Decimal(20), Decimal(400)
-MAX_COMMENT = 500
+MAX_SESSIONS_A_DAY = 10
 MAX_LIFT_KG = Decimal(1000)
 MAX_NAME, MAX_REPS, MAX_NOTES = 100, 50, 300
 
@@ -47,9 +47,7 @@ class Repository(Protocol):
     async def upsert_weight(self, measured_on: date, weight_kg: Decimal) -> WeightEntry: ...
     async def delete_weight(self, id: int) -> None: ...
     async def list_workouts(self) -> list[Workout]: ...
-    async def create_workout(
-        self, done_on: date, routine: str, task_id: int | None, comment: str
-    ) -> Workout: ...
+    async def create_workout(self, done_on: date, task_id: int | None) -> Workout: ...
     async def delete_workout(self, id: int) -> None: ...
     async def get_task_id(self) -> int | None: ...
     async def get_linked_habits(self) -> LinkedHabits: ...
@@ -82,12 +80,6 @@ class TaskLookup(Protocol):
 
 def week_start(d: date) -> date:
     return d - timedelta(days=d.weekday())
-
-
-def next_routine(log: list[Workout]) -> str:
-    if not log:
-        return ROUTINES[0]
-    return ROUTINES[(ROUTINES.index(log[0].routine) + 1) % len(ROUTINES)]
 
 
 def weight_stats(entries: list[WeightEntry]) -> WeightStats:
@@ -130,17 +122,12 @@ def workout_stats(log: list[Workout], series: list[WeekCompliance], today: date)
         if week.done < week.target:
             break
         streak += 1
-    by_routine = dict.fromkeys(ROUTINES, 0)
-    for w in log:
-        by_routine[w.routine] += 1
     return WorkoutStats(
         total=len(log),
         this_week=current.done,
         this_month=sum(
             1 for w in log if (w.done_on.year, w.done_on.month) == (today.year, today.month)
         ),
-        by_routine=by_routine,
-        next_routine=next_routine(log),
         compliance_pct=compliance,
         streak_weeks=streak,
     )
@@ -249,15 +236,18 @@ class FitnessService:
         await self._repo.delete_weight(id)
 
     async def add_workout(self, req: CreateWorkoutRequest) -> Workout:
-        routine = req.routine.strip().upper()
-        if routine not in ROUTINES:
-            raise InvalidError("routine must be A, B or C")
-        comment = req.comment.strip()
-        if len(comment) > MAX_COMMENT:
-            raise InvalidError("comment too long")
         done_on = self._day(req.done_on, "done_on")
-        task_id = await self._repo.get_task_id()
-        return await self._repo.create_workout(done_on, routine, task_id, comment)
+        return await self._repo.create_workout(done_on, await self._repo.get_task_id())
+
+    async def set_workouts(self, done_on: str, count: float) -> None:
+        if count not in range(MAX_SESSIONS_A_DAY + 1):
+            raise InvalidError(f"sessions must be a whole number up to {MAX_SESSIONS_A_DAY}")
+        day = self._day(done_on, "done_on")
+        logged = [w for w in await self._repo.list_workouts() if w.done_on == day]
+        for _ in range(int(count) - len(logged)):
+            await self.add_workout(CreateWorkoutRequest(done_on=done_on))
+        for w in logged[: max(0, len(logged) - int(count))]:
+            await self._repo.delete_workout(w.id)
 
     async def delete_workout(self, id: int) -> None:
         await self._repo.delete_workout(id)

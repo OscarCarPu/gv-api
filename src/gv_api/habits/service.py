@@ -2,14 +2,15 @@ import math
 from collections import defaultdict
 from collections.abc import Sequence
 from datetime import date
+from decimal import Decimal
 from typing import NamedTuple, Protocol
 from zoneinfo import ZoneInfo
 
 from gv_api import history
 from gv_api.core.dates import Clock, parse_day, today_in, utcnow
 from gv_api.core.encoding import real_number
-from gv_api.fitness.schemas import WeightEntry, Workout
-from gv_api.fitness.service import GOAL_KG
+from gv_api.fitness.errors import InvalidError as FitnessInvalidError
+from gv_api.fitness.schemas import CreateWeightRequest, WeightEntry, Workout
 from gv_api.habits.errors import InvalidError
 from gv_api.habits.schemas import (
     CreateHabitRequest,
@@ -54,6 +55,8 @@ class Repository(Protocol):
 class Fitness(Protocol):
     async def weights(self) -> list[WeightEntry]: ...
     async def workouts(self) -> list[Workout]: ...
+    async def add_weight(self, req: CreateWeightRequest) -> WeightEntry: ...
+    async def set_workouts(self, done_on: str, count: float) -> None: ...
 
 
 class Entry(NamedTuple):
@@ -83,7 +86,10 @@ def period_values(
 
 
 def streaks(
-    values: Sequence[float], target_min: float | None, target_max: float | None
+    values: Sequence[float],
+    target_min: float | None,
+    target_max: float | None,
+    adds_up: bool = True,
 ) -> tuple[int, int]:
     if not values or (target_min is None and target_max is None):
         return 0, 0
@@ -94,22 +100,31 @@ def streaks(
     running = values[-1]
     if is_met(running, target_min, target_max):
         run += 1
-    elif target_max is not None and running > real_number(target_max):
+    elif not adds_up or (target_max is not None and running > real_number(target_max)):
         run = 0
     return run, max(longest, run)
 
 
-def weight_history(
+def last_weights(
     weights: Sequence[WeightEntry], frequency: str, start: date, end: date
-) -> list[history.Point]:
-    buckets: dict[date, list[float]] = defaultdict(list)
-    for w in weights:
-        if start <= w.measured_on <= end:
-            buckets[history.period_start(w.measured_on, frequency)].append(float(w.weight_kg))
-    return [
-        history.Point(date=day, value=round(sum(kgs) / len(kgs), 2))
-        for day, kgs in sorted(buckets.items())
-    ]
+) -> dict[date, float]:
+    return {
+        history.period_start(w.measured_on, frequency): float(w.weight_kg)
+        for w in sorted(weights, key=lambda w: w.measured_on)
+        if start <= w.measured_on <= end
+    }
+
+
+def carried_weights(weights: Sequence[WeightEntry], frequency: str, end: date) -> list[float]:
+    known = last_weights(weights, frequency, date.min, end)
+    if not known:
+        return []
+    values: list[float] = []
+    period = min(known)
+    while period <= end:
+        values.append(known[period] if period in known else values[-1])
+        period = history.next_period_start(period, frequency)
+    return values
 
 
 def value_history(
@@ -185,7 +200,7 @@ class HabitsService:
         workouts: Sequence[Workout],
     ) -> list[Entry]:
         if source == WEIGHT:
-            return [Entry(w.measured_on, 1) for w in weights]
+            return [Entry(w.measured_on, float(w.weight_kg)) for w in weights]
         if source == WORKOUTS:
             return [Entry(w.done_on, 1) for w in workouts]
         return [Entry(log.log_date, log.value) for log in logs]
@@ -194,11 +209,7 @@ class HabitsService:
         self, habit: Habit, entries: Sequence[Entry], weights: Sequence[WeightEntry], day: date
     ) -> HabitWithLog:
         today = self._today()
-        values = period_values(entries, habit.frequency, self._since(habit, entries), today)
-        current, longest = streaks(list(values.values()), habit.target_min, habit.target_max)
         logged = [e.value for e in entries if e.day == day]
-        start = history.period_start(day, habit.frequency)
-        end = history.next_period_start(start, habit.frequency)
         weight = None
         if habit.source == WEIGHT:
             last = max(
@@ -209,8 +220,18 @@ class HabitsService:
             weight = HabitWeight(
                 last_kg=last.weight_kg if last else None,
                 measured_on=last.measured_on if last else None,
-                goal_kg=GOAL_KG,
             )
+            values = carried_weights(weights, habit.frequency, today)
+            period_value = float(last.weight_kg) if last else 0
+        else:
+            since = self._since(habit, entries)
+            values = list(period_values(entries, habit.frequency, since, today).values())
+            start = history.period_start(day, habit.frequency)
+            end = history.next_period_start(start, habit.frequency)
+            period_value = sum(e.value for e in entries if start <= e.day < end)
+        current, longest = streaks(
+            values, habit.target_min, habit.target_max, adds_up=habit.source != WEIGHT
+        )
         return HabitWithLog(
             id=habit.id,
             name=habit.name,
@@ -220,7 +241,7 @@ class HabitsService:
             target_max=habit.target_max,
             source=habit.source,
             log_value=sum(logged) if logged else None,
-            period_value=sum(e.value for e in entries if start <= e.day < end),
+            period_value=period_value,
             current_streak=current,
             longest_streak=longest,
             weight=weight,
@@ -253,9 +274,18 @@ class HabitsService:
         if not (math.isfinite(req.value) and req.value >= 0):
             raise InvalidError("value must be >= 0")
         habit = await self._repo.get_habit(req.habit_id)
-        if habit.source != MANUAL:
-            raise InvalidError("this habit is logged in fitness")
-        await self._repo.upsert_log(req.habit_id, day, req.value)
+        try:
+            if habit.source == WEIGHT:
+                kg = Decimal(str(req.value))
+                await self._fitness.add_weight(
+                    CreateWeightRequest(measured_on=req.date, weight_kg=kg)
+                )
+            elif habit.source == WORKOUTS:
+                await self._fitness.set_workouts(req.date, req.value)
+            else:
+                await self._repo.upsert_log(req.habit_id, day, req.value)
+        except FitnessInvalidError as err:
+            raise InvalidError(str(err)) from None
 
     async def create_habit(self, req: CreateHabitRequest) -> Habit:
         return await self._repo.create_habit(*_habit_fields(req))
@@ -279,7 +309,8 @@ class HabitsService:
             raise InvalidError(str(err)) from None
         last = min(end, self._today())
         if habit.source == WEIGHT:
-            data = weight_history(await self._fitness.weights(), frequency, start, last)
+            kgs = last_weights(await self._fitness.weights(), frequency, start, last)
+            data = [history.Point(date=day, value=kg) for day, kg in kgs.items()]
         else:
             logs = await self._repo.list_logs(id) if habit.source == MANUAL else []
             workouts = await self._fitness.workouts() if habit.source == WORKOUTS else []

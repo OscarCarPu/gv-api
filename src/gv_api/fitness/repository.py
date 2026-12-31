@@ -23,13 +23,7 @@ from gv_api.fitness.tables import weight_entries as weights
 from gv_api.habits.tables import habits
 
 _WEIGHT = (weights.c.id, weights.c.measured_on, weights.c.weight_kg)
-_WORKOUT = (
-    workouts.c.id,
-    workouts.c.done_on,
-    workouts.c.routine,
-    workouts.c.task_id,
-    workouts.c.comment,
-)
+_WORKOUT = (workouts.c.id, workouts.c.done_on, workouts.c.task_id)
 
 _EXERCISE = (
     exercises.c.id,
@@ -77,14 +71,8 @@ class FitnessRepository:
             rows = await conn.execute(stmt)
         return [Workout.model_construct(**r._mapping) for r in rows]
 
-    async def create_workout(
-        self, done_on: date, routine: str, task_id: int | None, comment: str
-    ) -> Workout:
-        stmt = (
-            workouts.insert()
-            .values(done_on=done_on, routine=routine, task_id=task_id, comment=comment)
-            .returning(*_WORKOUT)
-        )
+    async def create_workout(self, done_on: date, task_id: int | None) -> Workout:
+        stmt = workouts.insert().values(done_on=done_on, task_id=task_id).returning(*_WORKOUT)
         async with self._engine.begin() as conn:
             row = (await conn.execute(stmt)).one()
         return Workout.model_construct(**row._mapping)

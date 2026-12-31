@@ -31,7 +31,7 @@ from gv_api.fitness.schemas import (
     WeightEntry,
     Workout,
 )
-from gv_api.fitness.service import next_routine, week_start
+from gv_api.fitness.service import week_start
 from gv_api.tasks.errors import NotFoundError as TaskNotFoundError
 
 CFG = Config(
@@ -58,8 +58,8 @@ def weight(id: int, day: date, kg: str) -> WeightEntry:
     return WeightEntry(id=id, measured_on=day, weight_kg=Decimal(kg))
 
 
-def workout(id: int, day: date, routine: str = "A") -> Workout:
-    return Workout(id=id, done_on=day, routine=routine, task_id=None, comment="")
+def workout(id: int, day: date) -> Workout:
+    return Workout(id=id, done_on=day, task_id=None)
 
 
 def exercise(id: int, routine: str = "A", name: str = "Prensa") -> ExerciseInfo:
@@ -104,11 +104,9 @@ class FakeRepo:
         self._call("list_workouts")
         return sorted(self.log, key=lambda w: (w.done_on, w.id), reverse=True)
 
-    async def create_workout(
-        self, done_on: date, routine: str, task_id: int | None, comment: str
-    ) -> Workout:
-        self._call("create_workout", done_on, routine, task_id, comment)
-        return Workout(id=1, done_on=done_on, routine=routine, task_id=task_id, comment=comment)
+    async def create_workout(self, done_on: date, task_id: int | None) -> Workout:
+        self._call("create_workout", done_on, task_id)
+        return Workout(id=1, done_on=done_on, task_id=task_id)
 
     async def delete_workout(self, id: int) -> None:
         self._call("delete_workout", id)
@@ -195,14 +193,6 @@ def test_week_start_is_monday() -> None:
     assert week_start(date(2026, 11, 30)) == date(2026, 11, 30)
 
 
-@pytest.mark.parametrize(
-    ("routines", "expected"), [([], "A"), (["A"], "B"), (["B"], "C"), (["C", "B"], "A")]
-)
-def test_next_routine_follows_the_last_one(routines: list[str], expected: str) -> None:
-    log = [workout(i, TODAY, r) for i, r in enumerate(routines)]
-    assert next_routine(log) == expected
-
-
 # Overview
 
 
@@ -211,7 +201,7 @@ async def test_empty_overview() -> None:
     assert o.task is None
     assert o.weight.goal_kg == Decimal("65.00")
     assert o.weight.current_kg is None and o.weight.progress_pct is None
-    assert o.workouts.total == 0 and o.workouts.next_routine == "A"
+    assert o.workouts.total == 0
     assert o.workouts.compliance_pct == Decimal("0.0") and o.workouts.streak_weeks == 0
     assert len(o.weeks) == 12
     assert o.weeks[-1].week_start == date(2026, 11, 30)
@@ -262,14 +252,12 @@ async def test_workout_stats() -> None:
         # 9 Nov week: 1, 2 Nov week: 0
         date(2026, 11, 10),
     ]
-    log = [workout(i, d, "ABC"[i % 3]) for i, d in enumerate(days)]
+    log = [workout(i, d) for i, d in enumerate(days)]
     o = await svc(FakeRepo(log=log)).overview()
     wk = o.workouts
     assert wk.total == 9
     assert wk.this_week == 1
     assert wk.this_month == 1
-    assert wk.by_routine == {"A": 3, "B": 3, "C": 3}
-    assert wk.next_routine == "B"  # the latest (1 Dec, id 0) was A
     assert wk.compliance_pct == Decimal("58.3")  # (3 + 3 + 1 + 0) / 12
     assert wk.streak_weeks == 2
     assert [w.done for w in o.weeks[-5:]] == [0, 1, 4, 3, 1]
@@ -321,24 +309,46 @@ async def test_add_weight_validation(req: CreateWeightRequest, message: str) -> 
 
 async def test_add_workout_links_the_configured_task() -> None:
     repo = FakeRepo(task_id=7)
-    req = CreateWorkoutRequest(done_on="2026-12-01", routine=" b ", comment="  heavy ")
-    created = await svc(repo).add_workout(req)
-    assert repo.calls == [("create_workout", date(2026, 12, 1), "B", 7, "heavy")]
+    created = await svc(repo).add_workout(CreateWorkoutRequest(done_on="2026-12-01"))
+    assert repo.calls == [("create_workout", date(2026, 12, 1), 7)]
     assert created.task_id == 7
 
 
+async def test_add_workout_rejects_the_future() -> None:
+    repo = FakeRepo()
+    with pytest.raises(InvalidError, match="cannot be in the future"):
+        await svc(repo).add_workout(CreateWorkoutRequest(done_on="2026-12-04"))
+    assert repo.calls == []
+
+
 @pytest.mark.parametrize(
-    ("req", "message"),
+    ("count", "writes"),
     [
-        (CreateWorkoutRequest(routine="D"), "routine must be A, B or C"),
-        (CreateWorkoutRequest(routine="A", comment="x" * 501), "comment too long"),
-        (CreateWorkoutRequest(routine="A", done_on="2026-12-04"), "cannot be in the future"),
+        (4, [("create_workout", TODAY, 7), ("create_workout", TODAY, 7)]),
+        (2, []),
+        (1, [("delete_workout", 3)]),
+        (0, [("delete_workout", 3), ("delete_workout", 2)]),
     ],
 )
-async def test_add_workout_validation(req: CreateWorkoutRequest, message: str) -> None:
+async def test_set_workouts_reaches_the_count(count: float, writes: list[object]) -> None:
+    log = [workout(1, date(2026, 12, 2)), workout(2, TODAY), workout(3, TODAY)]
+    repo = FakeRepo(log=log, task_id=7)
+    await svc(repo).set_workouts("2026-12-03", count)
+    assert [c for c in repo.calls if c[0] != "list_workouts"] == writes
+
+
+@pytest.mark.parametrize(
+    ("day", "count", "message"),
+    [
+        ("2026-12-03", 1.5, "whole number"),
+        ("2026-12-03", 11, "whole number up to 10"),
+        ("2026-12-04", 1, "cannot be in the future"),
+    ],
+)
+async def test_set_workouts_validation(day: str, count: float, message: str) -> None:
     repo = FakeRepo()
     with pytest.raises(InvalidError, match=message):
-        await svc(repo).add_workout(req)
+        await svc(repo).set_workouts(day, count)
     assert repo.calls == []
 
 
@@ -441,15 +451,13 @@ async def test_overview_needs_a_full_token() -> None:
 
 
 async def test_overview_wire_format() -> None:
-    repo = FakeRepo(weights=[weight(1, TODAY, "74.5")], log=[workout(3, TODAY, "C")])
+    repo = FakeRepo(weights=[weight(1, TODAY, "74.5")], log=[workout(3, TODAY)])
     status, body = await call(repo, "GET", "/fitness")
     assert status == 200
     assert body["weights"] == [{"id": 1, "measured_on": "2026-12-03", "weight_kg": "74.5"}]
-    assert body["log"] == [
-        {"id": 3, "done_on": "2026-12-03", "routine": "C", "task_id": None, "comment": ""}
-    ]
+    assert body["log"] == [{"id": 3, "done_on": "2026-12-03", "task_id": None}]
     assert body["weight"]["goal_kg"] == "65.00"
-    assert body["workouts"]["next_routine"] == "A"
+    assert body["workouts"]["total"] == 1
     assert body["weeks"][-1] == {"week_start": "2026-11-30", "done": 1, "target": 3}
 
 
@@ -478,7 +486,7 @@ async def test_add_weight() -> None:
         ("/fitness/weights", "[", (400, {"error": "invalid body"})),
         ("/fitness/weights", '{"weight_kg": "abc"}', (400, {"error": "invalid body"})),
         ("/fitness/weights", "{}", (400, {"error": "weight_kg is required"})),
-        ("/fitness/workouts", '{"routine": "Z"}', (400, {"error": "routine must be A, B or C"})),
+        ("/fitness/workouts", '{"done_on": "x"}', (400, {"error": "done_on must be YYYY-MM-DD"})),
         ("/fitness/settings", '{"task_id": "x"}', (400, {"error": "invalid body"})),
     ],
 )
@@ -489,11 +497,8 @@ async def test_write_validation(path: str, body: str, expected: tuple[int, Any])
 
 async def test_add_workout() -> None:
     repo = FakeRepo(task_id=5)
-    status, body = await call(repo, "POST", "/fitness/workouts", '{"routine": "A"}')
-    assert (status, body) == (
-        201,
-        {"id": 1, "done_on": "2026-12-03", "routine": "A", "task_id": 5, "comment": ""},
-    )
+    status, body = await call(repo, "POST", "/fitness/workouts", "{}")
+    assert (status, body) == (201, {"id": 1, "done_on": "2026-12-03", "task_id": 5})
 
 
 @pytest.mark.parametrize(

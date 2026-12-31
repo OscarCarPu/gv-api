@@ -32,17 +32,17 @@ def test_manual_habit_lifecycle(authed: APIClient) -> None:
     assert authed.do("GET", "/habits").json() == []
 
 
-def test_habits_linked_from_fitness(authed: APIClient) -> None:
+def test_linked_habits_are_logged_from_both_sides(authed: APIClient) -> None:
     truncate_tables()
-    weekly = {"frequency": "weekly", "target_min": 1}
-    kg = authed.do("POST", "/habits", {"name": "Weight"} | weekly).json()
-    gym = authed.do("POST", "/habits", {"name": "Gym"} | weekly).json()
-    authed.do("POST", "/fitness/weights", {"measured_on": "2026-11-18", "weight_kg": 70.5})
-    authed.do("POST", "/fitness/workouts", {"done_on": "2026-11-18", "routine": "A"})
-    authed.do("POST", "/fitness/workouts", {"done_on": "2026-11-20", "routine": "B"})
+    weekly = {"frequency": "weekly"}
+    kg = authed.do("POST", "/habits", {"name": "Weight", "target_max": 72} | weekly).json()
+    gym = authed.do("POST", "/habits", {"name": "Gym", "target_min": 3} | weekly).json()
 
-    log = {"habit_id": gym["id"], "date": "2026-11-19", "value": 5}
-    assert authed.do("POST", "/habits/log", log).status_code == 204
+    def log(habit: dict[str, int], day: str, value: float) -> int:
+        body = {"habit_id": habit["id"], "date": day, "value": value}
+        return authed.do("POST", "/habits/log", body).status_code
+
+    assert log(gym, "2026-11-19", 5) == 204
 
     links = {"workout_habit_id": gym["id"], "weight_habit_id": kg["id"]}
     linked = authed.do("PUT", "/fitness/settings", links)
@@ -50,16 +50,22 @@ def test_habits_linked_from_fitness(authed: APIClient) -> None:
     assert linked.json()["workout_habit"] == {"id": gym["id"], "name": "Gym"}
     assert authed.do("GET", "/fitness").json()["weight_habit"] == {"id": kg["id"], "name": "Weight"}
 
-    weight, workouts = authed.do("GET", "/habits?date=2026-11-20").json()
-    assert weight["period_value"] == 1
-    assert weight["weight"] == {
-        "last_kg": "70.50",
-        "measured_on": "2026-11-18",
-        "goal_kg": "65.00",
-    }
-    assert (workouts["log_value"], workouts["period_value"]) == (1, 2)
+    authed.do("POST", "/fitness/weights", {"measured_on": "2026-11-18", "weight_kg": 73})
+    assert log(kg, "2026-11-20", 71.5) == 204
+    authed.do("POST", "/fitness/workouts", {"done_on": "2026-11-18"})
+    assert log(gym, "2026-11-20", 2) == 204
+    assert log(gym, "2026-11-20", 1) == 204
+    assert log(kg, "2026-11-20", 5) == 400
+    assert log(gym, "2026-11-20", 0.5) == 400
 
-    assert authed.do("POST", "/habits/log", log).status_code == 400
+    weight, workouts = authed.do("GET", "/habits?date=2026-11-20").json()
+    assert (weight["log_value"], weight["period_value"]) == (71.5, 71.5)
+    assert weight["weight"] == {"last_kg": "71.50", "measured_on": "2026-11-20"}
+    assert weight["current_streak"] == weight["longest_streak"] >= 1
+    assert (workouts["log_value"], workouts["period_value"]) == (1, 2)
+    fitness = authed.do("GET", "/fitness").json()
+    assert [w["weight_kg"] for w in fitness["weights"]] == ["73.00", "71.50"]
+    assert [w["done_on"] for w in fitness["log"]] == ["2026-11-20", "2026-11-18"]
 
     authed.do("PUT", "/fitness/settings", {"workout_habit_id": None})
     weight, manual = authed.do("GET", "/habits?date=2026-11-20").json()

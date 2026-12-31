@@ -11,8 +11,8 @@ count consecutive met periods.
 **Source**
 - `manual`: logged through the habit, one value per day; logging again replaces it.
 - `weight` and `workouts`: the habit linked in the [fitness settings](../api/fitness.md#settings).
-  Each weigh-in or session counts as 1, those from before the link included. It cannot be logged
-  here.
+  They follow every weigh-in and session, those from before the link included, and logging them
+  writes to fitness, so either side can be used.
 - Values logged by hand before linking are kept: they do not count while linked, and count again
   once unlinked.
 
@@ -20,6 +20,11 @@ count consecutive met periods.
 - Days, weeks from Monday, and calendar months, in the service's zone. A period's value is the sum
   of its logs; a day without a log is 0.
 - `target_min` and/or `target_max` bound that value. With neither, streaks stay at 0.
+
+**Weight**
+- It is a metric, not a count: a period's value is its last weigh-in in kilos, and a period without
+  one keeps the previous value. Periods start with the first weigh-in.
+- The running period is judged like the rest: outside the target, the streak is 0.
 
 **Streaks**
 - Computed on every read from the logs; nothing is stored.
@@ -33,7 +38,7 @@ count consecutive met periods.
   first period tracked up to today.
 - At a coarser one: the average of the habit's own periods, so a daily habit seen by month reads
   per day.
-- `weight`: the average kilos of each period, leaving out periods without a weigh-in.
+- `weight`: the last weigh-in of each period, leaving out periods without one.
 
 ### Decisions / Why
 
@@ -41,5 +46,5 @@ count consecutive met periods.
   the user chooses what follows it.
 - **Streaks are not stored**: a stored streak only changed when something was logged, so it stayed
   up after days without logs.
-- **Weight counts weigh-ins, not kilos**: a kilo range far from the current weight is never met,
-  so its streak says nothing. The kilos and the goal are shown next to it.
+- **Weight carries over**: the target is to be under (or over) a weight, so it holds until a
+  weigh-in says otherwise.

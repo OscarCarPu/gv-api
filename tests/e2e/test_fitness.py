@@ -22,7 +22,7 @@ def test_fitness_lifecycle(authed: APIClient) -> None:
     resp = authed.do("POST", "/fitness/weights", {"measured_on": "2026-11-20", "weight_kg": 76.5})
     weight_id = resp.json()["id"]
 
-    resp = authed.do("POST", "/fitness/workouts", {"done_on": "2026-11-20", "routine": "A"})
+    resp = authed.do("POST", "/fitness/workouts", {"done_on": "2026-11-20"})
     assert resp.status_code == 201
     workout = resp.json()
     assert workout["task_id"] == task_id
@@ -32,7 +32,6 @@ def test_fitness_lifecycle(authed: APIClient) -> None:
     assert overview["weight"]["current_kg"] == "76.50"
     assert overview["weight"]["lost_kg"] == "1.50"
     assert overview["workouts"]["total"] == 1
-    assert overview["workouts"]["next_routine"] == "B"
     assert len(overview["weeks"]) == 12
 
     assert authed.do("DELETE", f"/fitness/workouts/{workout['id']}").status_code == 204
@@ -46,8 +45,8 @@ def test_fitness_lifecycle(authed: APIClient) -> None:
 def test_validation(authed: APIClient) -> None:
     for path, body, message in [
         ("/fitness/weights", {"weight_kg": 5}, "weight_kg must be between 20 and 400"),
-        ("/fitness/workouts", {"routine": "X"}, "routine must be A, B or C"),
-        ("/fitness/workouts", {"routine": "A", "done_on": "2999-01-01"}, "cannot be in"),
+        ("/fitness/workouts", {"done_on": "2999-01-01"}, "cannot be in"),
+        ("/fitness/exercises", {"routine": "X", "name": "Y"}, "routine must be A, B or C"),
     ]:
         resp = authed.do("POST", path, body)
         assert resp.status_code == 400
